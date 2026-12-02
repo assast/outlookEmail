@@ -1881,21 +1881,25 @@
         function adjustIframeHeight(iframe) {
             cleanupNormalDetailIframeResizeResources();
             try {
+                let followsViewport = false;
                 const adjustHeight = () => {
                     if (!iframe.isConnected) {
                         return;
                     }
-                    if (iframe.contentDocument && iframe.contentDocument.body) {
-                        const body = iframe.contentDocument.body;
-                        const html = iframe.contentDocument.documentElement;
-                        const height = Math.max(
-                            body.scrollHeight,
-                            body.offsetHeight,
-                            html.clientHeight,
-                            html.scrollHeight,
-                            html.offsetHeight
-                        );
-                        iframe.style.height = Math.max(height + 100, 600) + 'px';
+                    if (!followsViewport && iframe.contentDocument && iframe.contentDocument.body) {
+                        // 只在内容超出 iframe 时加高：不能拿随 iframe 一起变高的值再 +100，否则每调一次就多 100px 空白。
+                        // 加高后溢出至少减半就再试（最多 4 次）；没有减半说明内容跟着 iframe 变高（100vh 之类），停止调整，保留内部滚动。
+                        const root = iframe.contentDocument.scrollingElement || iframe.contentDocument.documentElement;
+                        let overflow = root.scrollHeight - root.clientHeight;
+                        for (let tries = 0; overflow > 0 && tries < 4; tries += 1) {
+                            iframe.style.height = (root.scrollHeight + 100) + 'px';
+                            const remaining = root.scrollHeight - root.clientHeight;
+                            if (remaining > overflow / 2) {
+                                followsViewport = true;
+                                break;
+                            }
+                            overflow = remaining;
+                        }
                     }
                 };
 
@@ -2119,21 +2123,25 @@
         function adjustFullscreenIframeHeight(iframe) {
             cleanupFullscreenIframeResizeResources();
             try {
+                let followsViewport = false;
                 const adjustHeight = () => {
                     if (!iframe.isConnected) {
                         return;
                     }
-                    if (iframe.contentDocument && iframe.contentDocument.body) {
-                        const body = iframe.contentDocument.body;
-                        const html = iframe.contentDocument.documentElement;
-                        const height = Math.max(
-                            body.scrollHeight,
-                            body.offsetHeight,
-                            html.clientHeight,
-                            html.scrollHeight,
-                            html.offsetHeight
-                        );
-                        iframe.style.height = (height + 100) + 'px';
+                    if (!followsViewport && iframe.contentDocument && iframe.contentDocument.body) {
+                        // 只在内容超出 iframe 时加高：不能拿随 iframe 一起变高的值再 +100，否则每调一次就多 100px 空白。
+                        // 加高后溢出至少减半就再试（最多 4 次）；没有减半说明内容跟着 iframe 变高（100vh 之类），停止调整，保留内部滚动。
+                        const root = iframe.contentDocument.scrollingElement || iframe.contentDocument.documentElement;
+                        let overflow = root.scrollHeight - root.clientHeight;
+                        for (let tries = 0; overflow > 0 && tries < 4; tries += 1) {
+                            iframe.style.height = (root.scrollHeight + 100) + 'px';
+                            const remaining = root.scrollHeight - root.clientHeight;
+                            if (remaining > overflow / 2) {
+                                followsViewport = true;
+                                break;
+                            }
+                            overflow = remaining;
+                        }
                     }
                 };
 

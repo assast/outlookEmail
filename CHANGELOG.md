@@ -6,6 +6,9 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+### Fixed
+- 邮件正文 iframe 高度每次调整都会在自身高度上再加 100px，正文下方留出大段空白；改为只在内容超出 iframe 时加高，内容随 iframe 变高（100vh 等）时不再继续加（普通视图与全屏查看）。
+
 ## [3.0.36] - 2026-11-28
 
 ### Fixed
