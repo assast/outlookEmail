@@ -9,6 +9,10 @@
     let selectedEmailId = null;
     let isShareReady = false;
     let allowActions = false;
+    // 不加载邮件中的远程图片：与主站共用同一个本机偏好，默认关闭
+    const BLOCK_REMOTE_IMAGES_STORAGE_KEY = 'outlook_block_remote_images';
+    let detailEmail = null;
+    let remoteImagesAllowed = false;
 
     // --- Utility Functions ---
     function createLucideIcons() {
@@ -457,8 +461,20 @@
         const body = String(email.body || '');
         const bodyType = String(email.body_type || 'text').toLowerCase();
         if (bodyType === 'html') {
-            const safeHtml = window.DOMPurify ? window.DOMPurify.sanitize(body) : escapeHtml(body);
+            const blockRemote = isRemoteImageBlockingEnabled() && !remoteImagesAllowed;
+            let safeHtml = escapeHtml(body);
+            let blocked = 0;
+            if (window.DOMPurify && blockRemote) {
+                ({ html: safeHtml, blocked } = window.RemoteContentPolicy.blockRemoteContent(body, {}));
+                safeHtml = window.RemoteContentPolicy.BLOCKING_CSP_META + safeHtml;
+            } else if (window.DOMPurify) {
+                safeHtml = window.DOMPurify.sanitize(body);
+            }
+            const notice = blocked > 0
+                ? `<div class="remote-images-notice"><span>已拦截 ${blocked} 处远程图片或样式</span><button type="button" data-load-remote-images>加载此封图片</button></div>`
+                : '';
             return `
+                ${notice}
                 <div class="iframe-container">
                     <iframe title="邮件正文" sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="${escapeHtml(safeHtml)}"></iframe>
                 </div>
@@ -468,6 +484,12 @@
     }
 
     function renderEmailDetail(email) {
+        if (detailEmail !== email) { // 换了一封，上一封的「加载此封图片」作废
+            detailEmail = email;
+            remoteImagesAllowed = false;
+        }
+        // 主站等其他页面可能改过这个设置，按钮按实际值显示
+        document.getElementById('remoteImagesToggleBtn')?.setAttribute('aria-pressed', String(isRemoteImageBlockingEnabled()));
         const initials = getInitials(email.from);
         const color = getAvatarColor(email.from);
         const senderName = cleanSenderName(email.from);
@@ -505,6 +527,13 @@
                     ${renderAttachments(email.attachments)}
                 </div>
             `;
+            const loadButton = detailPanel.querySelector('[data-load-remote-images]');
+            if (loadButton) {
+                loadButton.addEventListener('click', () => {
+                    remoteImagesAllowed = true;
+                    renderEmailDetail(email);
+                });
+            }
             renderNotJunkAction(email);
             createLucideIcons();
         }
@@ -653,6 +682,49 @@
             const newTheme = isDark ? 'light' : 'dark';
             document.documentElement.setAttribute('data-theme', newTheme);
             localStorage.setItem('theme', newTheme);
+        });
+    }
+
+    let remoteImageBlockingOverride = null; // localStorage 写不进去时，本页按这个值生效
+    function isRemoteImageBlockingEnabled() {
+        if (remoteImageBlockingOverride !== null) return remoteImageBlockingOverride;
+        try {
+            return localStorage.getItem(BLOCK_REMOTE_IMAGES_STORAGE_KEY) === 'true';
+        } catch {
+            return false; // 读不了存储时按默认（关闭）
+        }
+    }
+
+    function setupRemoteImagesToggle() {
+        const toggleBtn = document.getElementById('remoteImagesToggleBtn');
+        if (!toggleBtn) return;
+        toggleBtn.setAttribute('aria-pressed', String(isRemoteImageBlockingEnabled()));
+        // 其他标签页（主站或另一个分享页）改了设置时同步按钮；改为开启时作废当前这封的放行
+        window.addEventListener('storage', (event) => {
+            if (event.key !== BLOCK_REMOTE_IMAGES_STORAGE_KEY && event.key !== null) return;
+            remoteImageBlockingOverride = null; // 其他页面已写入新设置，本页之前写入失败留下的值作废
+            const enabled = isRemoteImageBlockingEnabled();
+            toggleBtn.setAttribute('aria-pressed', String(enabled));
+            if (!enabled) return;
+            // 改为开启：作废放行，当前正文立即按新设置重新渲染
+            remoteImagesAllowed = false;
+            if (detailEmail && document.querySelector('#shareEmailDetail iframe')) renderEmailDetail(detailEmail);
+        });
+        toggleBtn.addEventListener('click', () => {
+            // 以用户看到的按钮状态为准切换
+            const enabled = toggleBtn.getAttribute('aria-pressed') !== 'true';
+            try {
+                localStorage.setItem(BLOCK_REMOTE_IMAGES_STORAGE_KEY, String(enabled));
+                remoteImageBlockingOverride = null;
+            } catch {
+                remoteImageBlockingOverride = enabled;
+                showToast('设置未能保存，只在当前页面生效');
+            }
+            toggleBtn.setAttribute('aria-pressed', String(enabled));
+            remoteImagesAllowed = false;
+            if (detailEmail && document.querySelector('#shareEmailDetail iframe')) {
+                renderEmailDetail(detailEmail);
+            }
         });
     }
 
@@ -829,6 +901,7 @@
     async function initializeSharePage() {
         insertGithubLink();
         setupTheme();
+        setupRemoteImagesToggle();
         setupSearch();
         setupScrollLoad();
         setupCopyEmail();

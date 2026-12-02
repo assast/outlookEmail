@@ -4,6 +4,11 @@
 
   let currentView = 'mail';
   let busy = false;
+  // 不加载邮件中的远程图片：本机偏好，默认关闭
+  let blockRemoteImages = false;
+  let remoteImagesEmail = null;
+  let remoteImagesAllowed = false;
+  const renderedHtmlBodies = new Map(); // targetId -> renderBodyContent 的参数，设置变化时重渲染用
 
   const mailState = {
     groups: [],
@@ -1217,6 +1222,10 @@
   }
 
   function renderEmailDetail(config, targetId, context, email) {
+    if (remoteImagesEmail !== email) { // 换了一封（包括纯文本邮件），上一封的「加载此封图片」作废
+      remoteImagesEmail = email;
+      remoteImagesAllowed = false;
+    }
     const target = getEl(targetId);
     const attachmentLinks = Array.isArray(email.attachments) && email.attachments.length
       ? email.attachments.map((attachment) => {
@@ -1242,10 +1251,25 @@
         <div class="item-meta">${escapeHtml(formatDate(email.date || email.timestamp))}</div>
         ${normalActions}
         ${attachmentLinks ? `<div class="attachment-list">${attachmentLinks}</div>` : ''}
+        <label class="check-row"><input id="${targetId}BlockRemote" type="checkbox" ${blockRemoteImages ? 'checked' : ''}><span>不加载邮件中的远程图片</span></label>
         <div id="${targetId}Body" class="mail-body"></div>
       </div>
     `;
-    renderBodyContent(`${targetId}Body`, email.body || '', email.body_type || (email.has_html ? 'html' : 'text'));
+    const bodyType = email.body_type || (email.has_html ? 'html' : 'text');
+    renderBodyContent(`${targetId}Body`, email.body || '', bodyType, email);
+    getEl(`${targetId}BlockRemote`).addEventListener('change', (event) => {
+      blockRemoteImages = event.target.checked;
+      remoteImagesAllowed = false;
+      Storage.setBlockRemoteImages(blockRemoteImages).catch(() => {
+        // 消息区在折叠的设置面板里，顶栏状态始终可见
+        showMessage('设置未能保存，只在当前侧栏生效', 'error');
+        getEl('panelStatus').textContent = '设置未能保存，只在当前侧栏生效';
+      });
+      // 正在看源码时只改设置，不把源码换成正文
+      if (getEl(`${targetId}Body`)?.querySelector('iframe.mail-frame')) {
+        renderBodyContent(`${targetId}Body`, email.body || '', bodyType, email);
+      }
+    });
     if (context.type === 'normal') {
       getEl(`${targetId}MarkRead`).addEventListener('click', () => markNormalMailRead(config, context.email, context.item, context.folder || 'inbox'));
       getEl(`${targetId}Delete`).addEventListener('click', () => deleteNormalMail(config, context.email, context.item));
@@ -1253,15 +1277,30 @@
     }
   }
 
-  function renderBodyContent(targetId, body, bodyType) {
+  function renderBodyContent(targetId, body, bodyType, email) {
     const target = getEl(targetId);
     if (!target) return;
     target.textContent = '';
     if (String(bodyType || '').toLowerCase() === 'html') {
+      renderedHtmlBodies.set(targetId, [targetId, body, bodyType, email]);
+      const blockRemote = blockRemoteImages && !remoteImagesAllowed;
+      const { html, blocked } = blockRemote
+        ? window.RemoteContentPolicy.blockRemoteContent(body || '', {})
+        : { html: window.DOMPurify.sanitize(body || ''), blocked: 0 };
+      if (blocked > 0) {
+        const notice = document.createElement('div');
+        notice.className = 'remote-images-notice';
+        notice.innerHTML = `<span>已拦截 ${blocked} 处远程图片或样式</span><button type="button" class="small-btn">加载此封图片</button>`;
+        notice.querySelector('button').addEventListener('click', () => {
+          remoteImagesAllowed = true;
+          renderBodyContent(targetId, body, bodyType, email);
+        });
+        target.appendChild(notice);
+      }
       const iframe = document.createElement('iframe');
       iframe.className = 'mail-frame';
       iframe.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
-      iframe.srcdoc = `<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.5;color:#172033;margin:12px;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>${body || ''}`;
+      iframe.srcdoc = `<!doctype html><meta charset="utf-8">${blockRemote ? window.RemoteContentPolicy.BLOCKING_CSP_META : ''}<base target="_blank"><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.5;color:#172033;margin:12px;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>${html}`;
       target.appendChild(iframe);
       return;
     }
@@ -2131,6 +2170,20 @@
 
   document.addEventListener('DOMContentLoaded', async () => {
     const config = await Storage.getConfig();
+    blockRemoteImages = await Storage.getBlockRemoteImages();
+    // 其他窗口的侧栏改了设置时同步；改为开启时作废当前这封的放行，之后打开的邮件按新值渲染
+    Storage.onBlockRemoteImagesChanged((enabled) => {
+      // 本面板自己改的设置也会触发这里；已经在拦截且没有放行时不必再渲染一次
+      const alreadyBlocking = blockRemoteImages && !remoteImagesAllowed;
+      blockRemoteImages = enabled;
+      document.querySelectorAll('input[id$="BlockRemote"]').forEach((checkbox) => { checkbox.checked = enabled; });
+      if (!enabled || alreadyBlocking) return;
+      // 改为开启：作废放行，正在显示的 HTML 正文立即按新设置重新渲染
+      remoteImagesAllowed = false;
+      renderedHtmlBodies.forEach((args, targetId) => {
+        if (getEl(targetId)?.querySelector('iframe.mail-frame')) renderBodyContent(...args);
+      });
+    });
     getEl('serverUrl').value = config.serverUrl || '';
     getEl('password').value = config.password || '';
     getEl('rememberPassword').checked = config.rememberPassword === true;
