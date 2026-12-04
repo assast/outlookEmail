@@ -1610,6 +1610,8 @@
             trustCheckbox.checked = false;
             isTrustedMode = false;
             updateTrustToggleState(trustCheckbox);
+            syncRemoteImageToggle();
+            resetRemoteImagesAllowance();
 
             // 显示工具栏
             document.getElementById('emailDetailToolbar').style.display = 'flex';
@@ -1690,6 +1692,14 @@
         // 渲染邮件详情
         function renderEmailDetail(email) {
             cleanupNormalDetailIframeResizeResources();
+            if (remoteImagesEmail !== email) { // 换了一封，上一封的「加载此封图片」作废
+                remoteImagesEmail = email;
+                remoteImagesAllowed = false;
+                // 全屏里是上一封的文档（可能放行过）：开着就关掉，并销毁
+                if (document.getElementById('fullscreenEmailModal')?.classList.contains('show')) closeFullscreenEmail();
+                document.getElementById('fullscreenEmailContent')?.replaceChildren();
+            }
+            syncRemoteImageToggle();
             const container = document.getElementById('emailDetail');
             const compactMobileMeta = typeof isMobileLayout === 'function' && isMobileLayout();
 
@@ -1760,17 +1770,31 @@
                 const iframe = document.getElementById('emailBodyFrame');
                 if (iframe) {
                     let sanitizedBody;
-                    if (isTrustedMode) {
-                        sanitizedBody = email.body; // 信任模式：不过滤
+                    // 信任模式（null）：不过滤；否则使用 DOMPurify 净化 HTML 内容，防止 XSS 攻击
+                    const purifyConfig = isTrustedMode ? null : {
+                        ALLOWED_TAGS: ['a', 'b', 'i', 'u', 'strong', 'em', 'p', 'br', 'div', 'span', 'img', 'table', 'tr', 'td', 'th', 'thead', 'tbody', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'code'],
+                        ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'style', 'class', 'width', 'height', 'align', 'border', 'cellpadding', 'cellspacing'],
+                        ALLOW_DATA_ATTR: false,
+                        FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button'],
+                        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur']
+                    };
+                    // 信任模式同样受开关约束：不净化，只改写远程资源地址
+                    const blockRemote = isRemoteImageBlockingEnabled() && !remoteImagesAllowed;
+                    let blockedRemoteCount = 0;
+                    if (blockRemote) {
+                        ({ html: sanitizedBody, blocked: blockedRemoteCount } = RemoteContentPolicy.blockRemoteContent(email.body, purifyConfig));
                     } else {
-                        // 使用 DOMPurify 净化 HTML 内容，防止 XSS 攻击
-                        sanitizedBody = DOMPurify.sanitize(email.body, {
-                            ALLOWED_TAGS: ['a', 'b', 'i', 'u', 'strong', 'em', 'p', 'br', 'div', 'span', 'img', 'table', 'tr', 'td', 'th', 'thead', 'tbody', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'code'],
-                            ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'style', 'class', 'width', 'height', 'align', 'border', 'cellpadding', 'cellspacing'],
-                            ALLOW_DATA_ATTR: false,
-                            FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button'],
-                            FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur']
+                        sanitizedBody = purifyConfig ? DOMPurify.sanitize(email.body, purifyConfig) : email.body;
+                    }
+                    if (blockedRemoteCount > 0) {
+                        const notice = document.createElement('div');
+                        notice.className = 'remote-images-notice';
+                        notice.innerHTML = `<span>已拦截 ${blockedRemoteCount} 处远程图片或样式</span><button type="button">加载此封图片</button>`;
+                        notice.querySelector('button').addEventListener('click', () => {
+                            remoteImagesAllowed = true;
+                            renderEmailDetail(email);
                         });
+                        iframe.before(notice);
                     }
 
                     const htmlContent = `
@@ -1778,6 +1802,7 @@
                         <html>
                         <head>
                             <meta charset="UTF-8">
+                            ${blockRemote ? RemoteContentPolicy.BLOCKING_CSP_META : ''}
                             <style>
                                 body {
                                     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -1881,21 +1906,25 @@
         function adjustIframeHeight(iframe) {
             cleanupNormalDetailIframeResizeResources();
             try {
+                let followsViewport = false;
                 const adjustHeight = () => {
                     if (!iframe.isConnected) {
                         return;
                     }
-                    if (iframe.contentDocument && iframe.contentDocument.body) {
-                        const body = iframe.contentDocument.body;
-                        const html = iframe.contentDocument.documentElement;
-                        const height = Math.max(
-                            body.scrollHeight,
-                            body.offsetHeight,
-                            html.clientHeight,
-                            html.scrollHeight,
-                            html.offsetHeight
-                        );
-                        iframe.style.height = Math.max(height + 100, 600) + 'px';
+                    if (!followsViewport && iframe.contentDocument && iframe.contentDocument.body) {
+                        // 只在内容超出 iframe 时加高：不能拿随 iframe 一起变高的值再 +100，否则每调一次就多 100px 空白。
+                        // 加高后溢出至少减半就再试（最多 4 次）；没有减半说明内容跟着 iframe 变高（100vh 之类），停止调整，保留内部滚动。
+                        const root = iframe.contentDocument.scrollingElement || iframe.contentDocument.documentElement;
+                        let overflow = root.scrollHeight - root.clientHeight;
+                        for (let tries = 0; overflow > 0 && tries < 4; tries += 1) {
+                            iframe.style.height = (root.scrollHeight + 100) + 'px';
+                            const remaining = root.scrollHeight - root.clientHeight;
+                            if (remaining > overflow / 2) {
+                                followsViewport = true;
+                                break;
+                            }
+                            overflow = remaining;
+                        }
                     }
                 };
 
@@ -1958,6 +1987,24 @@
                 const textContent = emailBody.querySelector('.email-body-text');
 
                 if (iframe) {
+                    // 拦截提示也带进全屏；点「加载此封图片」后在普通视图重渲染，全屏换成同一份正文
+                    const notice = emailBody.querySelector('.remote-images-notice');
+                    if (notice) {
+                        const noticeClone = notice.cloneNode(true);
+                        noticeClone.querySelector('button').addEventListener('click', () => {
+                            // 普通视图放行并重渲染（同步生成新的 srcdoc），全屏直接换成同一份正文，图片各自加载
+                            notice.querySelector('button').click();
+                            const fresh = document.getElementById('emailBodyFrame');
+                            const fullscreenFrame = document.getElementById('fullscreenEmailBodyFrame');
+                            if (fresh && fullscreenFrame) {
+                                fullscreenFrame.style.height = ''; // 高度只会加高，放行后正文可能变短，从初始高度重新量
+                                fullscreenFrame.srcdoc = fresh.srcdoc;
+                                noticeClone.remove();
+                            }
+                        });
+                        content.appendChild(noticeClone);
+                    }
+
                     // 如果是 HTML 邮件，创建新的 iframe
                     const newIframe = document.createElement('iframe');
                     newIframe.id = 'fullscreenEmailBodyFrame';
@@ -2012,6 +2059,73 @@
                     renderEmailDetail(currentEmailDetail);
                 }
             }
+        }
+
+        // 不加载邮件中的远程图片：本机偏好，默认关闭
+        const BLOCK_REMOTE_IMAGES_STORAGE_KEY = 'outlook_block_remote_images';
+        let remoteImagesEmail = null; // 最近渲染的那一封
+        let remoteImagesAllowed = false; // 这一封是否点过「加载此封图片」
+
+        let remoteImageBlockingOverride = null; // localStorage 写不进去时，本页按这个值生效
+        function isRemoteImageBlockingEnabled() {
+            if (remoteImageBlockingOverride !== null) return remoteImageBlockingOverride;
+            try {
+                return localStorage.getItem(BLOCK_REMOTE_IMAGES_STORAGE_KEY) === 'true';
+            } catch {
+                return false; // 读不了存储时按默认（关闭）
+            }
+        }
+
+        // 当前这封按开关重新渲染；全屏里是旧内容，直接关掉
+        // 选了另一封（详情还没回来，也可能加载失败）：上一封的放行立即作废，关掉的全屏里的旧文档一并销毁
+        function resetRemoteImagesAllowance() {
+            remoteImagesEmail = null;
+            remoteImagesAllowed = false;
+            if (!document.getElementById('fullscreenEmailModal')?.classList.contains('show')) {
+                document.getElementById('fullscreenEmailContent')?.replaceChildren();
+            }
+        }
+
+        function rerenderRemoteImagesEmail() {
+            // 全屏里可能是之前放行过的旧文档（关掉全屏后仍留在页面里），先关掉、销毁，再看当前正文
+            if (document.getElementById('fullscreenEmailModal')?.classList.contains('show')) closeFullscreenEmail();
+            document.getElementById('fullscreenEmailContent')?.replaceChildren();
+            if (!remoteImagesEmail || !document.getElementById('emailBodyFrame')) return;
+            renderEmailDetail(remoteImagesEmail);
+        }
+
+        let remoteImageStorageListening = false;
+        function syncRemoteImageToggle() {
+            if (!remoteImageStorageListening) {
+                remoteImageStorageListening = true;
+                // 其他标签页改了设置：同步复选框；改为开启时作废放行，并立即按新设置重新渲染当前正文
+                window.addEventListener('storage', (event) => {
+                    if (event.key !== BLOCK_REMOTE_IMAGES_STORAGE_KEY && event.key !== null) return;
+                    remoteImageBlockingOverride = null; // 其他页面已写入新设置，本页之前写入失败留下的值作废
+                    syncRemoteImageToggle();
+                    if (!isRemoteImageBlockingEnabled()) return;
+                    remoteImagesAllowed = false;
+                    rerenderRemoteImagesEmail();
+                });
+            }
+            const checkbox = document.getElementById('blockRemoteImagesCheckbox');
+            if (!checkbox) return;
+            checkbox.checked = isRemoteImageBlockingEnabled();
+            updateTrustToggleState(checkbox);
+        }
+
+        function toggleRemoteImageBlocking(checkbox) {
+            try {
+                localStorage.setItem(BLOCK_REMOTE_IMAGES_STORAGE_KEY, String(checkbox.checked));
+                remoteImageBlockingOverride = null;
+            } catch {
+                remoteImageBlockingOverride = checkbox.checked;
+                showToast('设置未能保存，只在当前页面生效', 'warning');
+            }
+            updateTrustToggleState(checkbox);
+            remoteImagesAllowed = false;
+            // 临时邮箱详情不更新 currentEmailDetail，这里用最近渲染的那一封；正文已被清空或替换时不重渲染
+            rerenderRemoteImagesEmail();
         }
 
         function closeFullscreenEmail() {
@@ -2119,21 +2233,25 @@
         function adjustFullscreenIframeHeight(iframe) {
             cleanupFullscreenIframeResizeResources();
             try {
+                let followsViewport = false;
                 const adjustHeight = () => {
                     if (!iframe.isConnected) {
                         return;
                     }
-                    if (iframe.contentDocument && iframe.contentDocument.body) {
-                        const body = iframe.contentDocument.body;
-                        const html = iframe.contentDocument.documentElement;
-                        const height = Math.max(
-                            body.scrollHeight,
-                            body.offsetHeight,
-                            html.clientHeight,
-                            html.scrollHeight,
-                            html.offsetHeight
-                        );
-                        iframe.style.height = (height + 100) + 'px';
+                    if (!followsViewport && iframe.contentDocument && iframe.contentDocument.body) {
+                        // 只在内容超出 iframe 时加高：不能拿随 iframe 一起变高的值再 +100，否则每调一次就多 100px 空白。
+                        // 加高后溢出至少减半就再试（最多 4 次）；没有减半说明内容跟着 iframe 变高（100vh 之类），停止调整，保留内部滚动。
+                        const root = iframe.contentDocument.scrollingElement || iframe.contentDocument.documentElement;
+                        let overflow = root.scrollHeight - root.clientHeight;
+                        for (let tries = 0; overflow > 0 && tries < 4; tries += 1) {
+                            iframe.style.height = (root.scrollHeight + 100) + 'px';
+                            const remaining = root.scrollHeight - root.clientHeight;
+                            if (remaining > overflow / 2) {
+                                followsViewport = true;
+                                break;
+                            }
+                            overflow = remaining;
+                        }
                     }
                 };
 

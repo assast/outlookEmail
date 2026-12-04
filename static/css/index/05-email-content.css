@@ -472,6 +472,36 @@
             flex: 1;
         }
 
+        /* 移动端（≤768px）两个开关仍是工具栏里的图标按钮 */
+        .email-detail-toolbar-toggles {
+            display: contents;
+        }
+
+        /* 桌面端：按钮文字不竖排，两个开关固定放第二行 */
+        @media (min-width: 769px) {
+            .email-detail-toolbar {
+                flex-wrap: wrap;
+                row-gap: 8px;
+            }
+
+            .email-detail-toolbar > * {
+                flex-shrink: 0;
+                white-space: nowrap;
+            }
+
+            .email-detail-toolbar-toggles {
+                display: flex;
+                align-items: center;
+                gap: 20px;
+                order: 1;
+                flex-basis: 100%;
+            }
+
+            .email-detail-toolbar-toggles .email-trust-toggle {
+                margin-left: 0;
+            }
+        }
+
         .email-detail-action-btn__text {
             display: inline-flex;
             align-items: center;
@@ -491,6 +521,29 @@
 
         .email-trust-toggle input {
             margin: 0;
+        }
+
+        .remote-images-notice {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px 12px;
+            margin-bottom: 12px;
+            padding: 8px 12px;
+            border: 1px solid rgba(234, 179, 8, 0.45);
+            border-radius: 8px;
+            background: rgba(250, 204, 21, 0.12);
+            font-size: 13px;
+        }
+
+        .remote-images-notice button {
+            padding: 4px 10px;
+            border: 1px solid currentColor;
+            border-radius: 6px;
+            background: none;
+            color: inherit;
+            font-size: 12px;
+            cursor: pointer;
         }
 
         .back-btn {

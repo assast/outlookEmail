@@ -3,6 +3,7 @@
   const SESSION_PASSWORD_KEY = 'outlookEmailSessionPassword';
   const SIDE_PANEL_PATH_KEY = 'outlookEmailSidePanelPath';
   const SELECTED_MAIL_GROUP_KEY = 'outlookEmailSelectedMailGroupId';
+  const BLOCK_REMOTE_IMAGES_KEY = 'outlookEmailBlockRemoteImages';
 
   const ExtensionStorage = {
     async getConfig() {
@@ -55,6 +56,23 @@
     async getSelectedMailGroupId() {
       const data = await chrome.storage.local.get(SELECTED_MAIL_GROUP_KEY);
       return data[SELECTED_MAIL_GROUP_KEY] || '';
+    },
+
+    async setBlockRemoteImages(enabled) {
+      await chrome.storage.local.set({ [BLOCK_REMOTE_IMAGES_KEY]: enabled === true });
+    },
+
+    async getBlockRemoteImages() {
+      const data = await chrome.storage.local.get(BLOCK_REMOTE_IMAGES_KEY);
+      return data[BLOCK_REMOTE_IMAGES_KEY] === true;
+    },
+
+    onBlockRemoteImagesChanged(callback) {
+      chrome.storage.onChanged?.addListener((changes, area) => {
+        if (area === 'local' && BLOCK_REMOTE_IMAGES_KEY in changes) {
+          callback(changes[BLOCK_REMOTE_IMAGES_KEY].newValue === true);
+        }
+      });
     },
   };
 

@@ -497,6 +497,7 @@
                         </svg>
                         <span class="email-detail-action-btn__text">显示邮件源</span>
                     </button>
+                    <div class="email-detail-toolbar-toggles">
                     <label class="email-trust-toggle" title="信任此邮件" aria-label="信任此邮件">
                         <input type="checkbox" id="trustEmailCheckbox" onchange="toggleTrustMode(this)">
                         <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
@@ -504,6 +505,19 @@
                         </svg>
                         <span style="user-select: none;">信任此邮件</span>
                     </label>
+                    <label class="email-trust-toggle" title="不加载邮件中的远程图片" aria-label="不加载邮件中的远程图片">
+                        <input type="checkbox" id="blockRemoteImagesCheckbox" onchange="toggleRemoteImageBlocking(this)">
+                        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+                            <line x1="2" y1="2" x2="22" y2="22"></line>
+                            <path d="M10.41 10.41a2 2 0 1 1-2.83-2.83"></path>
+                            <line x1="13.5" y1="13.5" x2="6" y2="21"></line>
+                            <line x1="18" y1="12" x2="21" y2="15"></line>
+                            <path d="M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.05-.22 1.41-.59"></path>
+                            <path d="M21 15V5a2 2 0 0 0-2-2H9"></path>
+                        </svg>
+                        <span style="user-select: none;">不加载远程图片</span>
+                    </label>
+                    </div>
                     <button class="batch-btn email-detail-action-btn" id="markNotJunkBtn" type="button"
                         title="把该邮件移回收件箱" aria-label="标为非垃圾邮件" onclick="markCurrentEmailNotJunk()" style="display: none; padding: 4px 8px; font-size: 12px;">
                         <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
