@@ -251,4 +251,6 @@ Token 页用于辅助获取 Microsoft OAuth Refresh Token，并可直接保存�
 - `popup.html` / `popup.css` / `popup.js`: 兼容弹窗入口。
 - `api-client.js`: 登录、Session、CSRF、JSON/Text/SSE 请求封装。
 - `storage.js`: 本地配置和界面状态存储。
+- `remote-content-policy.js`: 「不加载邮件中的远程图片」的拦截逻辑，与 `static/js/remote-content-policy.js` 保持一致。
+- `vendor/dompurify/`: 邮件 HTML 净化库 DOMPurify，复制自 `static/vendor/dompurify/`。
 

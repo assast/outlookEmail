@@ -982,6 +982,8 @@
 
         function getCloudflareGlobalMessageDetail(messageId, index) {
             currentEmailId = messageId;
+            syncRemoteImageToggle();
+            resetRemoteImagesAllowance();
             document.querySelectorAll('.email-item').forEach((item, i) => {
                 item.classList.toggle('active', i === index);
             });
@@ -1157,6 +1159,8 @@
             });
 
             document.getElementById('emailDetailToolbar').style.display = 'flex';
+            syncRemoteImageToggle();
+            resetRemoteImagesAllowance();
             const deleteBtn = document.querySelector('#emailDetailToolbar .batch-btn.danger');
             if (deleteBtn) deleteBtn.style.display = 'none';
             showMobileEmailDetail();

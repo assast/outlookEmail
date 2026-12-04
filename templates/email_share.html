@@ -45,6 +45,10 @@
                     <span class="status-dot"></span>
                     <span id="shareStatusText">检查中</span>
                 </div>
+                <button class="theme-toggle remote-images-toggle" id="remoteImagesToggleBtn" type="button" aria-pressed="false"
+                    aria-label="不加载邮件中的远程图片" title="不加载邮件中的远程图片">
+                    <i data-lucide="image-off"></i>
+                </button>
                 <button class="theme-toggle" id="themeToggleBtn" type="button" aria-label="切换主题">
                     <i data-lucide="sun" class="sun-icon"></i>
                     <i data-lucide="moon" class="moon-icon"></i>
@@ -171,6 +175,7 @@
         </div>
     </div>
 
+    <script src="{{ url_for('static', filename='js/remote-content-policy.js') }}"></script>
     <script src="{{ url_for('static', filename='js/email-share.js') }}"></script>
 </body>
 

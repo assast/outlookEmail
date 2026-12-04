@@ -1,0 +1,22 @@
+<html>
+<head>
+<link rel="stylesheet" href="https://tracker.test/head.css">
+<style>
+@import "https://tracker.test/import.css";
+.hero { background-image: url("https://tracker.test/style-bg.png"); }
+</style>
+</head>
+<body>
+<div class="hero" style="background:url(https://tracker.test/inline-bg.png) no-repeat; padding:20px;">
+  <p>远程图片拦截手动验证样例</p>
+</div>
+<img src="https://tracker.test/open.gif?uid=42" width="1" height="1">
+<img src="cid:logo@example" alt="cid 内嵌图">
+<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBTAA7" alt="data 图">
+<img srcset="//tracker.test/srcset-1x.png 1x, https://tracker.test/srcset-2x.png 2x" alt="srcset 图">
+<p><a href="https://example.com/buy"><img src="https://tracker.test/button.png" alt="立即购买"></a></p>
+<p><a href="https://example.com/text-link" style="display:inline-block;padding:8px 16px;background:#0078d4;color:#fff;">文字按钮链接</a></p>
+<style>.footer { background-image: url("https://tracker.test/body-style.png"); }</style>
+<p class="footer">正文中间的 style 标签（分享页和扩展会保留这一段）</p>
+</body>
+</html>

@@ -251,6 +251,19 @@ textarea:focus {
   font-weight: 500;
 }
 
+.remote-images-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(234, 179, 8, 0.45);
+  border-radius: 6px;
+  background: rgba(250, 204, 21, 0.12);
+  font-size: 12px;
+}
+
 .message {
   min-height: 18px;
   margin-top: 10px;
