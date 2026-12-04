@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+## [3.0.37] - 2026-12-05
+
 ### Added
 - 新增「不加载邮件中的远程图片」本机开关（默认关闭），覆盖主站邮件详情（含临时邮箱、信任模式）、分享页和浏览器扩展：渲染前改写 HTML，拦截远程 `img`/`srcset`/`poster`、CSS `url()`/`image-set()`/`@import` 和远程 `<link>`，保留链接，以及 `cid:`/`data:image/`/`blob:`/相对路径的图片（`<style>` 里的 `@import` 一律去掉；开关不改变 DOMPurify 原有的净化规则）；正文上方提示拦截数量并可「加载此封图片」，切换邮件后失效。
 - 浏览器扩展内置 DOMPurify，邮件 HTML 渲染前始终净化。
