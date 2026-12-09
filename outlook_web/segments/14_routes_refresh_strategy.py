@@ -70,10 +70,7 @@ def api_refresh_strategy_settings():
                 (REFRESH_LEGACY_RETIRED_SETTING, 'true'),
             ))
         for key, value in settings_to_save:
-            db.execute(
-                'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
-                (key, value),
-            )
+            db.execute(SETTING_UPSERT_SQL, (key, value))
         db.commit()
     except Exception as exc:
         db.rollback()

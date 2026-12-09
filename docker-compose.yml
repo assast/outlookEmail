@@ -12,6 +12,7 @@ services:
       - LOGIN_PASSWORD=admin123
       - SECRET_KEY=your-secret-key-here
       - FLASK_ENV=production
+      - OUTLOOKEMAIL_DATABASE_URL=${OUTLOOKEMAIL_DATABASE_URL:-}
       - DOCKER_UPDATE_ENABLED=true
       - DOCKER_UPDATE_CONTAINER=outlook-mail-reader
       # 可选：在较新的 Docker daemon / socket 代理环境中显式指定 API 版本
