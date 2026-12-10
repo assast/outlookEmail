@@ -212,11 +212,12 @@ def enqueue_forwarding_event(db, route, message_id, received_at, payload, source
     if not channel_ids:
         return None
     now = time.time()
-    inserted = db.execute('INSERT OR IGNORE INTO forwarding_events(source_type,source_id,email_address,message_id,received_at,source_name,group_id,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
-                          (*identity, received_at, source_name, group_id, json.dumps(payload, ensure_ascii=False), now))
-    if not inserted.rowcount:
+    event_id = insert_id(
+        db, 'INSERT OR IGNORE INTO forwarding_events(source_type,source_id,email_address,message_id,received_at,source_name,group_id,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+        (*identity, received_at, source_name, group_id, json.dumps(payload, ensure_ascii=False), now),
+    )
+    if event_id is None:
         return db.execute('SELECT id FROM forwarding_events WHERE source_type=? AND source_id=? AND email_address=? AND message_id=?', identity).fetchone()['id']
-    event_id = inserted.lastrowid
     for channel_id in channel_ids:
         channel = forwarding_store.get_channel(db, channel_id)
         if not channel:
@@ -323,7 +324,7 @@ def retry_forwarding_deliveries():
         db.execute("UPDATE forwarding_deliveries SET status='failed',claim_token=NULL,error_message='上次投递中断，远端结果不确定',next_attempt_at=? WHERE status='sending'", (time.time(),))
         db.commit()
         reconcile_forwarding_deliveries(db)
-        ids = db.execute("SELECT DISTINCT event_id FROM forwarding_deliveries WHERE status IN ('pending','failed') AND next_attempt_at<=? ORDER BY id LIMIT 200", (time.time(),)).fetchall()
+        ids = db.execute("SELECT event_id FROM forwarding_deliveries WHERE status IN ('pending','failed') AND next_attempt_at<=? GROUP BY event_id ORDER BY MIN(id) LIMIT 200", (time.time(),)).fetchall()
         for row in ids:
             _, failed = process_forwarding_event(db, row['event_id'], counts)
             counts['failed_count'] += int(failed)
@@ -545,7 +546,10 @@ def api_forwarding_history():
         e.message_id,d.channel_id,d.channel_name,d.channel_type,d.status,d.attempts,
         d.error_message,d.next_attempt_at,d.updated_at FROM forwarding_deliveries d
         JOIN forwarding_events e ON e.id=d.event_id'''
-    legacy = '''SELECT -l.id AS id,'account' AS source_type,l.account_id AS source_id,
+    legacy_time = "CAST(strftime('%s',l.created_at) AS REAL)"
+    if is_postgres(db):
+        legacy_time = "extract(epoch FROM CAST(NULLIF(l.created_at,'') AS timestamp) AT TIME ZONE 'UTC')"
+    legacy = f'''SELECT -l.id AS id,'account' AS source_type,l.account_id AS source_id,
         l.account_email AS source_name,l.account_email AS email_address,NULL AS group_id,
         l.message_id,NULL AS channel_id,
         CASE l.channel WHEN 'email' THEN '原有 SMTP' WHEN 'telegram' THEN '原有 Telegram'
@@ -553,7 +557,7 @@ def api_forwarding_history():
         CASE l.channel WHEN 'email' THEN 'smtp' ELSE l.channel END AS channel_type,
         CASE l.status WHEN 'success' THEN 'succeeded' ELSE l.status END AS status,
         1 AS attempts,l.error_message,0 AS next_attempt_at,
-        COALESCE(CAST(strftime('%s',l.created_at) AS REAL),0) AS updated_at
+        COALESCE({legacy_time},0) AS updated_at
         FROM forwarding_logs l WHERE NOT EXISTS
         (SELECT 1 FROM forwarding_events e JOIN forwarding_deliveries d ON d.event_id=e.id
         WHERE e.source_type='account' AND e.source_id=l.account_id AND e.message_id=l.message_id

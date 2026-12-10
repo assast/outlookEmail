@@ -470,6 +470,8 @@ def start_normal_mail_retention_clear_operation():
 
 
 def get_normal_mail_retention_db_file_bytes() -> int:
+    if postgres_configured():
+        return int(get_db().execute('SELECT pg_database_size(current_database())').fetchone()[0])
     if not DATABASE or not os.path.exists(DATABASE):
         return 0
     return max(0, int(os.path.getsize(DATABASE)))
@@ -483,6 +485,9 @@ NORMAL_MAIL_RETENTION_SIZE_SQL = ' + '.join(NORMAL_MAIL_RETENTION_SIZE_SQL_TERMS
 
 
 def get_normal_mail_retention_size_sql() -> str:
+    if postgres_configured():
+        return ' + '.join("octet_length(coalesce(" + column + ", ''))"
+                          for column in NORMAL_MAIL_RETENTION_TEXT_COLUMNS)
     return NORMAL_MAIL_RETENTION_SIZE_SQL
 
 

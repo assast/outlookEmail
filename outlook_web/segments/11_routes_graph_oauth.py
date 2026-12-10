@@ -470,7 +470,7 @@ def upsert_graph_authorized_account(email: str, password: str, client_id: str,
 
     resolved_group_id = resolve_upload_group_id(group_id)
     normalized_proxy = str(proxy_url or '').strip()
-    cursor = db.execute(ACCOUNT_INSERT_SQL, build_account_insert_values(
+    account_id = insert_id(db, ACCOUNT_INSERT_SQL, build_account_insert_values(
         normalize_email_address(email),
         password,
         client_id,
@@ -489,7 +489,8 @@ def upsert_graph_authorized_account(email: str, password: str, client_id: str,
         '',
         '',
     ))
-    account_id = int(cursor.lastrowid)
+    if account_id is None:
+        raise sqlite3.IntegrityError('邮箱账号已存在')
     apply_account_tag_ids(account_id, tag_ids, db)
     db.execute(
         '''

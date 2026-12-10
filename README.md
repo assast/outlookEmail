@@ -203,6 +203,18 @@ docker compose -f docker-compose.build.yml down
 
 > 提示：`docker-compose.build.yml` 默认未挂载宿主机 Docker socket，因此界面里的「Docker 在线更新」不可用——本地构建场景请直接用上面的 `up -d --build` 重新构建来更新。
 
+### 可选 PostgreSQL 数据库
+
+默认使用 `DATABASE_PATH` 指向的 SQLite 文件。服务端设置 `OUTLOOKEMAIL_DATABASE_URL` 后，应用连接 PostgreSQL，并在首次启动时建表。请为 OutlookEmail 准备独立数据库和具备建表权限的专用角色。
+
+```dotenv
+OUTLOOKEMAIL_DATABASE_URL=postgresql://outlookemail:REPLACE_ME@postgres.example.com:5432/outlookemail?sslmode=require
+```
+
+- 使用 `docker-compose.yml` 时，将连接串放入部署目录的私有 `.env`。使用 `docker-compose.build.yml` 构建时，写入 `.env.local`。
+- 直接运行 Python 源码时，执行 `pip install -r requirements-postgres.txt`，并向应用进程传入 `OUTLOOKEMAIL_DATABASE_URL`。连接串中的特殊字符需要按 URI 规则编码。
+- 切换连接串会使用新库。已有 SQLite 文件需要单独迁移，迁移加密数据时沿用原 `SECRET_KEY`。
+
 ## ✨ 功能特性
 
 ### 邮件读取方式
@@ -714,7 +726,7 @@ curl -H "X-API-Key: your-api-key" \
 
 ### 后端技术栈
 - **Flask 3.0+** - Web 框架
-- **SQLite 3** - 数据库
+- **SQLite 3 / PostgreSQL** - 数据库
 - **Requests / requests[socks]** - HTTP 客户端与代理支持
 - **IMAP4_SSL** - IMAP 协议支持
 - **Microsoft Graph API** - Outlook/Hotmail 邮件 API

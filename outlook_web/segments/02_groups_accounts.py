@@ -310,7 +310,8 @@ def add_group(name: str, description: str = '', color: str = '#1a1a1a',
         valid_parent, _, level = validate_group_parent_for_create(normalized_parent_id, db)
         if not valid_parent:
             return None
-        cursor = db.execute(
+        group_id = insert_id(
+            db,
             '''
             INSERT INTO groups (
                 name, description, color, proxy_url, fallback_proxy_url_1, fallback_proxy_url_2,
@@ -323,11 +324,11 @@ def add_group(name: str, description: str = '', color: str = '#1a1a1a',
                 fallback_proxy_url_2 or '', 999999, normalized_parent_id, level
             )
         )
-        group_id = cursor.lastrowid
         set_group_position(group_id, sort_position, db, normalized_parent_id)
         db.commit()
         return group_id
     except sqlite3.IntegrityError:
+        db.rollback()
         return None
     except Exception:
         return None
@@ -808,13 +809,15 @@ def search_account_records(query: str, limit: Any = None, offset: Any = 0,
         params.extend([normalized_limit, normalized_offset])
 
     rows = db.execute(f'''
-        SELECT DISTINCT a.*, g.name as group_name, g.color as group_color
-        FROM accounts a
-        LEFT JOIN groups g ON a.group_id = g.id
-        LEFT JOIN account_aliases aa ON a.id = aa.account_id
-        LEFT JOIN account_tags at ON a.id = at.account_id
-        LEFT JOIN tags t ON at.tag_id = t.id
-        {where_clause}
+        SELECT a.* FROM (
+            SELECT DISTINCT a.*, g.name as group_name, g.color as group_color
+            FROM accounts a
+            LEFT JOIN groups g ON a.group_id = g.id
+            LEFT JOIN account_aliases aa ON a.id = aa.account_id
+            LEFT JOIN account_tags at ON a.id = at.account_id
+            LEFT JOIN tags t ON at.tag_id = t.id
+            {where_clause}
+        ) a
         {order_clause}
         {pagination_clause}
     ''', params).fetchall()
@@ -900,13 +903,15 @@ def add_tag(name: str, color: str) -> Optional[int]:
     """添加标签"""
     db = get_db()
     try:
-        cursor = db.execute(
+        tag_id = insert_id(
+            db,
             'INSERT INTO tags (name, color) VALUES (?, ?)',
             (name, color)
         )
         db.commit()
-        return cursor.lastrowid
+        return tag_id
     except sqlite3.IntegrityError:
+        db.rollback()
         return None
 
 
@@ -1585,16 +1590,16 @@ def add_account(email_addr: str, password: str, client_id: str = '', refresh_tok
     """添加邮箱账号"""
     db = get_db()
     try:
-        before_changes = db.total_changes
-        db.execute(ACCOUNT_INSERT_SQL, build_account_insert_values(
+        cursor = db.execute(ACCOUNT_INSERT_SQL, build_account_insert_values(
             email_addr, password, client_id, refresh_token, group_id, remark,
             account_type, provider, imap_host, imap_port, imap_password,
             forward_enabled, sort_order, status,
             proxy_url, fallback_proxy_url_1, fallback_proxy_url_2, graph_token_scope
         ))
         db.commit()
-        return db.total_changes > before_changes
+        return cursor.rowcount > 0
     except sqlite3.IntegrityError:
+        db.rollback()
         return False
 
 
@@ -1645,10 +1650,9 @@ def add_accounts_bulk(parsed_accounts: List[Dict[str, Any]], group_id: int = 1,
 
     added_account_ids: List[int] = []
     for row in rows:
-        before_row_changes = db.total_changes
-        cursor = db.execute(ACCOUNT_INSERT_SQL, row)
-        if db.total_changes > before_row_changes:
-            added_account_ids.append(int(cursor.lastrowid))
+        account_id = insert_id(db, ACCOUNT_INSERT_SQL, row)
+        if account_id is not None:
+            added_account_ids.append(int(account_id))
 
     if normalized_tag_ids and added_account_ids:
         db.executemany(
@@ -1746,7 +1750,8 @@ def add_upload_account(email: str, password: str, remark: str = '',
     normalized_proxy = str(proxy_url or '').strip()
 
     db = get_db()
-    cursor = db.execute(
+    upload_id = insert_id(
+        db,
         '''
         INSERT OR IGNORE INTO outlook_upload_accounts
             (email, password, remark, source, group_id, proxy_url, tag_ids)
@@ -1761,11 +1766,11 @@ def add_upload_account(email: str, password: str, remark: str = '',
             encoded_tag_ids,
         ),
     )
-    if cursor.rowcount == 1:
+    if upload_id is not None:
         return {
             'email': normalized_email,
             'status': 'added',
-            'id': cursor.lastrowid,
+            'id': upload_id,
             'group_id': resolved_group_id,
             'proxy_url': normalized_proxy,
             'tag_ids': decode_upload_tag_ids(encoded_tag_ids),
@@ -1836,7 +1841,8 @@ def upsert_upload_account_for_auto_auth(email: str, password: str,
             'tag_ids': decode_upload_tag_ids(encoded_tag_ids),
         }
 
-    cursor = db.execute(
+    upload_id = insert_id(
+        db,
         '''
         INSERT INTO outlook_upload_accounts
             (email, password, remark, source, is_authorized, status, group_id, proxy_url, tag_ids)
@@ -1854,7 +1860,7 @@ def upsert_upload_account_for_auto_auth(email: str, password: str,
     return {
         'email': normalized_email,
         'status': 'added',
-        'id': int(cursor.lastrowid),
+        'id': int(upload_id),
         'group_id': resolved_group_id,
         'proxy_url': normalized_proxy,
         'tag_ids': decode_upload_tag_ids(encoded_tag_ids),
@@ -2657,7 +2663,8 @@ def sync_project_scope(project_id: int, db=None) -> int:
 
         existing = existing_by_email.get(normalized_email)
         if existing is None:
-            cursor = database.execute(
+            project_account_id = insert_id(
+                database,
                 '''
                 INSERT INTO project_accounts (
                     project_id, account_id, normalized_email, email_snapshot,
@@ -2680,7 +2687,7 @@ def sync_project_scope(project_id: int, db=None) -> int:
                 normalized_email,
                 'sync_add',
                 account_id=account_row['id'],
-                project_account_id=cursor.lastrowid,
+                project_account_id=project_account_id,
                 to_status='toClaim',
                 detail={'source_group_id': account_row['group_id']},
                 db=database,
@@ -2762,7 +2769,8 @@ def start_project(
             if not clean_name:
                 clean_name = normalized_key
             scope_mode = 'groups' if normalized_group_ids else 'all'
-            cursor = db.execute(
+            project_id = insert_id(
+                db,
                 '''
                 INSERT INTO projects (
                     name, project_key, description, scope_mode, use_alias_email, status,
@@ -2772,7 +2780,6 @@ def start_project(
                 ''',
                 (clean_name, normalized_key, clean_description, scope_mode, int(normalized_use_alias_email), now_str, now_str, now_str)
             )
-            project_id = cursor.lastrowid
             created = True
             if normalized_group_ids:
                 update_project_group_scopes(project_id, normalized_group_ids, db=db)

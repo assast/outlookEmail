@@ -6,6 +6,8 @@ import sqlite3
 import time
 from urllib.parse import urlparse
 
+from outlook_web.database import insert_id, is_postgres, table_info
+
 
 CHANNEL_FIELDS = {
     'smtp': ('recipient', 'host', 'port', 'username', 'password', 'from_email', 'use_tls', 'use_ssl'),
@@ -228,7 +230,9 @@ def init_schema(db, encrypt, decrypt):
     try:
         for statement in statements:
             db.execute(statement)
-        columns = {row['name'] for row in db.execute('PRAGMA table_info(forwarding_policies)')}
+        if is_postgres(db):
+            db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_channels_name_ci ON notification_channels(LOWER(name))')
+        columns = {row['name'] for row in table_info(db, 'forwarding_policies')}
         if 'keywords' not in columns:
             db.execute("ALTER TABLE forwarding_policies ADD COLUMN keywords TEXT NOT NULL DEFAULT ''")
         if 'senders' not in columns:
@@ -299,8 +303,10 @@ def save_channel(db, data, encrypt, decrypt, channel_id=None):
         if changed:
             db.execute("UPDATE forwarding_deliveries SET status='cancelled', claim_token=NULL, error_message='通知目的地已修改', updated_at=? WHERE channel_id=? AND status IN ('pending','failed','blocked')", (now, channel_id))
     else:
-        channel_id = db.execute('INSERT INTO notification_channels(name,type,config_json,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?)',
-                                (name, kind, encode_config(config, encrypt), int(enabled), now, now)).lastrowid
+        channel_id = insert_id(
+            db, 'INSERT INTO notification_channels(name,type,config_json,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+            (name, kind, encode_config(config, encrypt), int(enabled), now, now),
+        )
     if old and old['legacy_key']:
         for field, key in LEGACY_FIELDS[kind].items():
             value = config.get(field, '')
@@ -338,8 +344,10 @@ def sync_legacy(db, encrypt, decrypt, initial=False, update_associations=True):
             name = '原有 ' + {'smtp': 'SMTP', 'telegram': 'Telegram', 'wecom': '企业微信', 'feishu': '飞书'}[kind]
             if db.execute('SELECT 1 FROM notification_channels WHERE name=?', (name,)).fetchone():
                 name += '（兼容）'
-            row_id = db.execute('INSERT INTO notification_channels(name,type,config_json,enabled,legacy_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
-                                (name, kind, encode_config(config, encrypt), int(kind in configured), kind, time.time(), time.time())).lastrowid
+            row_id = insert_id(
+                db, 'INSERT INTO notification_channels(name,type,config_json,enabled,legacy_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+                (name, kind, encode_config(config, encrypt), int(kind in configured), kind, time.time(), time.time()),
+            )
             row = db.execute('SELECT * FROM notification_channels WHERE id=?', (row_id,)).fetchone()
         if row:
             row = dict(row)

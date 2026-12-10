@@ -1156,7 +1156,8 @@ def create_cloudflare_channel(name: str, worker_domain: str, email_domains: Any,
         payload['is_default'] = 1 if payload['is_default'] or existing_default is None else 0
         if payload['is_default']:
             db.execute('UPDATE cloudflare_channels SET is_default = 0')
-        cursor = db.execute(
+        channel_id = insert_id(
+            db,
             '''
             INSERT INTO cloudflare_channels
             (name, worker_domain, email_domains, admin_password, enabled, is_default)
@@ -1172,7 +1173,7 @@ def create_cloudflare_channel(name: str, worker_domain: str, email_domains: Any,
             )
         )
         db.commit()
-        return cursor.lastrowid, None
+        return channel_id, None
     except sqlite3.IntegrityError:
         db.rollback()
         return None, 'Cloudflare 渠道名称已存在'
@@ -1513,23 +1514,32 @@ def cleanup_temp_email_provider_resource(temp_email: Optional[Dict]) -> None:
 def save_temp_email_messages(email_addr: str, messages: List[Dict]) -> int:
     """保存临时邮件到数据库"""
     db = get_db()
+    insert_sql = '''
+        INSERT OR REPLACE INTO temp_email_messages
+        (message_id, email_address, from_address, subject, content, html_content, has_html, timestamp)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    '''
+    if is_postgres(db):
+        insert_sql = insert_sql.replace('INSERT OR REPLACE', 'INSERT', 1) + '''
+            ON CONFLICT(message_id) DO UPDATE SET email_address=excluded.email_address,
+                from_address=excluded.from_address, subject=excluded.subject, content=excluded.content,
+                html_content=excluded.html_content, has_html=excluded.has_html, timestamp=excluded.timestamp,
+                raw_content=excluded.raw_content, created_at=excluded.created_at
+        '''
     saved = 0
     for msg in messages:
         try:
-            db.execute('''
-                INSERT OR REPLACE INTO temp_email_messages
-                (message_id, email_address, from_address, subject, content, html_content, has_html, timestamp)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (
-                msg.get('id'),
-                email_addr,
-                msg.get('from_address', ''),
-                msg.get('subject', ''),
-                msg.get('content', ''),
-                msg.get('html_content', ''),
-                1 if msg.get('has_html') else 0,
-                msg.get('timestamp', 0)
-            ))
+            with recoverable_write(db):
+                db.execute(insert_sql, (
+                    msg.get('id'),
+                    email_addr,
+                    msg.get('from_address', ''),
+                    msg.get('subject', ''),
+                    msg.get('content', ''),
+                    msg.get('html_content', ''),
+                    1 if msg.get('has_html') else 0,
+                    msg.get('timestamp', 0)
+                ))
             saved += 1
         except Exception:
             continue
