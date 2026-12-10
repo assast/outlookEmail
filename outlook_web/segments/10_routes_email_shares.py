@@ -676,7 +676,8 @@ def api_create_email_share():
     token = generate_email_share_token()
     expires_at = None if never_expires else utc_timestamp(duration_minutes)
     db = get_db()
-    cursor = db.execute(
+    share_id = insert_id(
+        db,
         '''
         INSERT INTO email_share_links (
             account_id, token_hash, token_encrypted, expires_at, never_expires, max_email_count,
@@ -697,7 +698,7 @@ def api_create_email_share():
     )
     db.commit()
 
-    share = get_email_share_row_by_id(int(cursor.lastrowid))
+    share = get_email_share_row_by_id(int(share_id))
     return jsonify({
         'success': True,
         'share': serialize_email_share_row(share),

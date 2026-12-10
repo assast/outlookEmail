@@ -631,11 +631,7 @@ def fetch_forward_detail(account: Dict[str, Any], message_id: str, folder: str =
 
 
 def open_forwarding_db_connection():
-    conn = sqlite3.connect(DATABASE, timeout=30)
-    conn.execute('PRAGMA foreign_keys = ON')
-    conn.execute('PRAGMA busy_timeout = 5000')
-    conn.row_factory = sqlite3.Row
-    return conn
+    return connect_database(DATABASE, timeout=30, busy_timeout=5000)
 
 
 def decrypt_forwarding_account_secrets(account: Dict[str, Any]) -> Dict[str, Any]:
@@ -1534,14 +1530,9 @@ def enforce_legacy_refresh_retirement():
             ('enable_scheduled_refresh', 'false'),
             (REFRESH_LEGACY_RETIRED_SETTING, 'true'),
         ):
-            db.execute(
-                'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
-                (key, value),
-            )
+            db.execute(SETTING_UPSERT_SQL, (key, value))
         if mode == 'legacy':
-            db.execute(
-                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('refresh_strategy_mode', 'disabled', CURRENT_TIMESTAMP)"
-            )
+            db.execute(SETTING_UPSERT_SQL, ('refresh_strategy_mode', 'disabled'))
         db.commit()
     except Exception:
         db.rollback()

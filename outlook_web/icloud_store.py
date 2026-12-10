@@ -1,8 +1,10 @@
-"""SQLite ownership and encrypted state for native iCloud management."""
+"""Database ownership and encrypted state for native iCloud management."""
 
 import json
 import sqlite3
 import time
+
+from outlook_web.database import insert_id, is_postgres, table_info
 
 
 class ManagedAddressUnavailable(ValueError):
@@ -37,12 +39,14 @@ def init_icloud_schema(db):
     ]
     for statement in statements:
         db.execute(statement)
-    if 'pending_action' not in {row[1] for row in db.execute('PRAGMA table_info(icloud_hme_aliases)')}:
+    if is_postgres(db):
+        db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_icloud_apple_id_region ON icloud_accounts(LOWER(apple_id), region)')
+    if 'pending_action' not in {row[1] for row in table_info(db, 'icloud_hme_aliases')}:
         db.execute("ALTER TABLE icloud_hme_aliases ADD COLUMN pending_action TEXT NOT NULL DEFAULT ''")
-    retained_columns = {row[1] for row in db.execute('PRAGMA table_info(retained_normal_mail_messages)')}
+    retained_columns = {row[1] for row in table_info(db, 'retained_normal_mail_messages')}
     if retained_columns and 'recipient_evidence' not in retained_columns:
         db.execute("ALTER TABLE retained_normal_mail_messages ADD COLUMN recipient_evidence TEXT NOT NULL DEFAULT ''")
-    if 'icloud_alias_id' not in {row[1] for row in db.execute('PRAGMA table_info(account_aliases)')}:
+    if 'icloud_alias_id' not in {row[1] for row in table_info(db, 'account_aliases')}:
         db.execute('ALTER TABLE account_aliases ADD COLUMN icloud_alias_id INTEGER DEFAULT NULL')
     db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_alias_icloud_source ON account_aliases(icloud_alias_id) WHERE icloud_alias_id IS NOT NULL')
     db.execute('''CREATE TRIGGER IF NOT EXISTS icloud_primary_insert BEFORE INSERT ON accounts
@@ -159,7 +163,11 @@ class ICloudStore:
                     elif credentials_changed:
                         self.db.execute("UPDATE icloud_sessions SET failures=0,next_attempt=NULL,last_error='',state=CASE WHEN state='manual_required' THEN 'signed_out' ELSE state END WHERE account_id=?", (account_id,))
                 else:
-                    account_id = self.db.execute('INSERT INTO icloud_accounts (' + ','.join(keys) + ') VALUES (' + ','.join('?' for _ in keys) + ')', [item[key] for key in keys]).lastrowid
+                    account_id = insert_id(
+                        self.db,
+                        'INSERT INTO icloud_accounts (' + ','.join(keys) + ') VALUES (' + ','.join('?' for _ in keys) + ')',
+                        [item[key] for key in keys],
+                    )
                     for channel in ('web', 'account'):
                         self.db.execute('INSERT INTO icloud_sessions(account_id,channel) VALUES (?,?)', (account_id, channel))
                 self.project(account_id)

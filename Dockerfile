@@ -15,11 +15,11 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
 # 复制依赖文件
-COPY requirements.txt .
+COPY requirements.txt requirements-postgres.txt ./
 
 # 安装依赖（包括生产服务器）
 RUN pip install --upgrade pip && \
-    pip install -r requirements.txt && \
+    pip install -r requirements.txt -r requirements-postgres.txt && \
     pip install gunicorn
 
 # 复制应用代码

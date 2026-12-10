@@ -1,12 +1,12 @@
 """Per-account coordination, persistent retries and one-shot iCloud scheduling."""
 
-import sqlite3
 import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from random import SystemRandom
 
+from outlook_web.database import connect_database
 from outlook_web.icloud_client import ICloudClient
 from outlook_web.icloud_codes import fetch_code_response, fresh_code
 from outlook_web.icloud_protocol import AppleProtocolError
@@ -27,9 +27,7 @@ class ICloudManager:
 
     @contextmanager
     def store(self):
-        db = sqlite3.connect(self.database, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute('PRAGMA foreign_keys=ON')
+        db = connect_database(self.database, timeout=10)
         try:
             yield ICloudStore(db, self.cipher_factory())
         finally:
