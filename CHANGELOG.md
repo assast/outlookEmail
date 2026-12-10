@@ -6,6 +6,16 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+## [3.0.38] - 2026-12-10
+
+### Added
+- 新增可选 PostgreSQL 存储后端：服务端设置 `OUTLOOKEMAIL_DATABASE_URL` 连接串（形如 `postgresql://user:pass@host:5432/db?sslmode=require`）后连接 PostgreSQL 并在首次启动时自动建表；未设置时仍默认使用 SQLite，现有部署无需任何改动。请求、定时刷新、通知转发与 iCloud 后台任务共用同一数据库配置；PostgreSQL 模式下账号搜索、邮件保留、通知转发、项目领取与 iCloud 触发器等行为与 SQLite 一致（含大小写不敏感唯一约束与重复初始化幂等）。
+- Docker 镜像内置 PostgreSQL 驱动，通过 `docker-compose.yml` 的 `OUTLOOKEMAIL_DATABASE_URL` 变量或 `docker-compose.build.yml` 场景下的 `.env.local` 传入连接串即可启用；源码部署执行 `pip install -r requirements-postgres.txt` 安装驱动。
+
+### Changed
+- 设置页「SQLite 数据库大小」文案调整为「数据库大小」，PostgreSQL 模式下显示数据库实际大小。
+- 切换数据库连接串会使用新库：已有 SQLite 数据需单独迁移，沿用原 `SECRET_KEY` 可继续读取已加密数据（详见 README「可选 PostgreSQL 数据库」）。
+
 ## [3.0.37] - 2026-12-05
 
 ### Added
