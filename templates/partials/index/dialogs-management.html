@@ -926,7 +926,7 @@
                             <span class="release-notice-badge">最新</span>
                         </div>
                         <ul>
-                            <li>新增可选 PostgreSQL 数据库支持：服务端设置 OUTLOOKEMAIL_DATABASE_URL 连接串即可启用，首次启动自动建表；默认仍使用 SQLite，现有部署无需任何改动。详见 README「可选 PostgreSQL 数据库」。</li>
+                            <li>修复 Outlook 账号经 IMAP 取信时后台转发提示「获取邮件详情失败」、邮件漏转发且转发进度停滞的问题（issue #125）：转发详情现在沿用邮件列表实际使用的协议与服务器读取。</li>
                         </ul>
                     </div>
                 </div>
