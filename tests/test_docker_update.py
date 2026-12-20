@@ -173,6 +173,123 @@ class DockerUpdateTests(unittest.TestCase):
             ],
         )
 
+    def test_docker_api_request_retries_with_maximum_supported_version(self):
+        request_paths = []
+        responses = [
+            (
+                400,
+                '{"message":"client version 1.52 is too new. Maximum supported API version is 1.45"}',
+            ),
+            (200, '{"ok": true}'),
+        ]
+
+        class FakeResponse:
+            def __init__(self, status, body):
+                self.status = status
+                self._body = body
+
+            def read(self):
+                return self._body.encode('utf-8')
+
+        class FakeConnection:
+            def __init__(self, socket_path, timeout):
+                self.socket_path = socket_path
+                self.timeout = timeout
+
+            def request(self, method, path, body=None, headers=None):
+                request_paths.append(path)
+
+            def getresponse(self):
+                status, body = responses.pop(0)
+                return FakeResponse(status, body)
+
+            def close(self):
+                return None
+
+        with patch.object(web_outlook_app, '_DockerUnixHTTPConnection', FakeConnection):
+            status, body = web_outlook_app._docker_api_request(
+                'GET',
+                '/containers/outlook-mail-reader/json',
+                socket_path='/var/run/docker.sock',
+                api_version='v1.52',
+                timeout=10,
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'ok': True})
+        self.assertEqual(
+            request_paths,
+            [
+                '/v1.52/containers/outlook-mail-reader/json',
+                '/v1.45/containers/outlook-mail-reader/json',
+            ],
+        )
+
+    def test_docker_update_config_downgrades_to_maximum_supported_api_version(self):
+        responses = [
+            (
+                400,
+                '{"message":"client version 1.52 is too new. Maximum supported API version is 1.45"}',
+            ),
+            (
+                200,
+                json.dumps({
+                    'Name': '/outlook-mail-reader',
+                    'Config': {'Image': 'ghcr.io/assast/outlookemail:latest'},
+                }),
+            ),
+        ]
+
+        class FakeResponse:
+            def __init__(self, status, body):
+                self.status = status
+                self._body = body
+
+            def read(self):
+                return self._body.encode('utf-8')
+
+        class FakeConnection:
+            def __init__(self, socket_path, timeout):
+                self.socket_path = socket_path
+                self.timeout = timeout
+
+            def request(self, method, path, body=None, headers=None):
+                return None
+
+            def getresponse(self):
+                status, body = responses.pop(0)
+                return FakeResponse(status, body)
+
+            def close(self):
+                return None
+
+        with patch.dict(
+            os.environ,
+            {
+                'DOCKER_UPDATE_ENABLED': 'true',
+                'DOCKER_UPDATE_SOCKET': '/var/run/docker.sock',
+                'DOCKER_UPDATE_CONTAINER': 'outlook-mail-reader',
+                'DOCKER_UPDATE_API_VERSION': '1.52',
+            },
+            clear=False,
+        ), patch.object(web_outlook_app.socket, 'AF_UNIX', new=object(), create=True), patch.object(
+            web_outlook_app.os.path,
+            'exists',
+            return_value=True,
+        ), patch.object(web_outlook_app, '_DockerUnixHTTPConnection', FakeConnection):
+            config = web_outlook_app.get_docker_update_config()
+
+        self.assertTrue(config['enabled'])
+        self.assertTrue(config['available'])
+        self.assertEqual(config['api_version'], 'v1.45')
+        payload = web_outlook_app.build_watchtower_create_payload(
+            container_name=config['container'],
+            socket_path=config['socket_path'],
+            watchtower_image=config['watchtower_image'],
+            api_version=config['api_version'],
+        )
+        self.assertIn('DOCKER_API_VERSION=1.45', payload['Env'])
+
     def test_ensure_watchtower_image_detects_stream_error(self):
         config = {
             'watchtower_image': 'containrrr/watchtower:latest',
