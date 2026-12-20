@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+## [3.0.40] - 2026-12-20
+
 ### Fixed
 - Docker 在线更新在 `DOCKER_UPDATE_API_VERSION` 高于宿主机 Docker 支持的最高 API 版本时，会自动按 daemon 返回的最高支持版本重试，并沿用该版本执行后续更新步骤（此前仅在配置版本过低时自动重试，版本过高会直接不可用）。
 
