@@ -926,7 +926,7 @@
                             <span class="release-notice-badge">最新</span>
                         </div>
                         <ul>
-                            <li>修复 Outlook 账号经 IMAP 取信时后台转发提示「获取邮件详情失败」、邮件漏转发且转发进度停滞的问题（issue #125）：转发详情现在沿用邮件列表实际使用的协议与服务器读取。</li>
+                            <li>修复 Docker 在线更新在 DOCKER_UPDATE_API_VERSION 高于宿主机 Docker 支持的最高 API 版本时不可用的问题：现在会自动按 daemon 返回的最高支持版本重试，并沿用该版本执行更新。</li>
                         </ul>
                     </div>
                 </div>
