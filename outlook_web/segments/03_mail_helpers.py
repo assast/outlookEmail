@@ -1829,8 +1829,10 @@ def _get_email_detail_imap_result_once(account: str, client_id: str, refresh_tok
                                        fallback_proxy_urls: Optional[List[str]] = None,
                                        preferred_id_mode: str = 'uid',
                                        strict_id_mode: bool = False,
-                                       account_record: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                                       account_record: Optional[Dict[str, Any]] = None,
+                                       server: str = IMAP_SERVER_NEW) -> Dict[str, Any]:
     """单次 IMAP 详情获取（不含重试）。"""
+    imap_server = server if server in {IMAP_SERVER_NEW, IMAP_SERVER_OLD} else IMAP_SERVER_NEW
     token_result = _get_access_token_imap_result_for_optional_account(
         client_id, refresh_token, proxy_url, fallback_proxy_urls, account_record,
     )
@@ -1841,7 +1843,7 @@ def _get_email_detail_imap_result_once(account: str, client_id: str, refresh_tok
     connection = None
     try:
         with proxy_socket_context(proxy_url):
-            connection = imaplib.IMAP4_SSL(IMAP_SERVER_NEW, IMAP_PORT, timeout=IMAP_TIMEOUT)
+            connection = imaplib.IMAP4_SSL(imap_server, IMAP_PORT, timeout=IMAP_TIMEOUT)
         auth_string = f"user={account}\1auth=Bearer {access_token}\1\1".encode('utf-8')
         try:
             connection.authenticate('XOAUTH2', lambda x: auth_string)
@@ -1953,8 +1955,12 @@ def get_email_detail_imap_result(account: str, client_id: str, refresh_token: st
                                  fallback_proxy_urls: Optional[List[str]] = None,
                                  preferred_id_mode: str = 'uid',
                                  strict_id_mode: bool = False,
-                                 account_record: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """使用 IMAP 获取邮件详情（包含结构化错误；传输类失败会有限重试一次）。"""
+                                 account_record: Optional[Dict[str, Any]] = None,
+                                 server: str = IMAP_SERVER_NEW) -> Dict[str, Any]:
+    """使用 IMAP 获取邮件详情（包含结构化错误；传输类失败会有限重试一次）。
+
+    server 仅接受 Outlook 的 IMAP 主机常量；列表阶段若回退到旧服务器，详情应沿用同一服务器。
+    """
     max_attempts = max(1, int(EMAIL_DETAIL_IMAP_MAX_ATTEMPTS or 1))
     last_result: Dict[str, Any] = {'success': False, 'error': '获取邮件详情失败'}
     attempt = 0
@@ -1971,6 +1977,7 @@ def get_email_detail_imap_result(account: str, client_id: str, refresh_token: st
             preferred_id_mode,
             strict_id_mode,
             account_record,
+            server=server,
         )
         if result.get('success'):
             if attempt > 1:

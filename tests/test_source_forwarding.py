@@ -168,7 +168,7 @@ def test_same_mail_same_channel_notifies_once_but_other_mail_still_notifies(clie
     policy(client, 'account', source['id'], targets=[target])
     items = [{'id': 'one', 'date': '2090-01-01T00:00:00Z', 'folder': 'inbox'}]
     with patch.object(web, 'fetch_forward_candidates', return_value={'success': True, 'emails': items}), patch.object(
-        web, 'fetch_forward_detail', side_effect=lambda _a, mid, _f: {'id': mid, 'subject': mid, 'body': '测试'},
+        web, 'fetch_forward_detail', side_effect=lambda _a, mid, _f, *_args, **_kwargs: {'id': mid, 'subject': mid, 'body': '测试'},
     ), patch.object(web, 'send_forward_feishu', return_value=True) as send:
         config = web.build_forwarding_job_config()
         web.process_forwarding_account(source, config)

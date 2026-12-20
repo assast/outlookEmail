@@ -4479,6 +4479,7 @@ def fetch_account_folder_emails(account: Dict[str, Any], folder: str, skip: int,
                     'method': label,
                     'has_more': bool(imap_result.get('has_more')),
                     'request_method': 'imap',
+                    'imap_server': server,
                 }
             all_errors['imap_new' if server == IMAP_SERVER_NEW else 'imap_old'] = imap_result.get('error')
         return None

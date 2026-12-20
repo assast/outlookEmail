@@ -47,7 +47,7 @@ class ForwardingTransactionTests(unittest.TestCase):
             'fetch_forward_candidates', return_value={'success': True, 'emails': []},
         )
         self.details = self.start_patch(
-            'fetch_forward_detail', side_effect=lambda _account, message_id, _folder: self.detail(message_id),
+            'fetch_forward_detail', side_effect=lambda _account, message_id, _folder, *_args, **_kwargs: self.detail(message_id),
         )
         self.smtp = self.start_patch('send_forward_email', return_value=True)
         self.telegram = self.start_patch('send_forward_telegram', return_value=True)
@@ -147,7 +147,7 @@ class ForwardingTransactionTests(unittest.TestCase):
     def test_failed_detail_audit_committed_before_next_detail_fetch(self):
         evidence = []
 
-        def fetch(_account, message_id, _folder):
+        def fetch(_account, message_id, _folder, *_args, **_kwargs):
             if message_id == 'missing':
                 return None
             evidence.append(self.probe())
@@ -166,7 +166,7 @@ class ForwardingTransactionTests(unittest.TestCase):
         evidence = []
         self.telegram.side_effect = lambda *_args: evidence.append(self.probe()) or True
 
-        def fetch(_account, message_id, _folder):
+        def fetch(_account, message_id, _folder, *_args, **_kwargs):
             if message_id == 'second':
                 evidence.append(self.probe())
             return self.detail(message_id)
@@ -284,7 +284,7 @@ class ForwardingTransactionTests(unittest.TestCase):
         self.assertFalse(conn.in_transaction)
 
     def test_success_survives_later_account_processing_rollback(self):
-        def fetch(_account, message_id, _folder):
+        def fetch(_account, message_id, _folder, *_args, **_kwargs):
             if message_id == 'later':
                 raise RuntimeError('synthetic later account failure')
             return self.detail(message_id)

@@ -4113,7 +4113,7 @@ class MultiChannelForwardingTests(unittest.TestCase):
             account = web_outlook_app.get_account_by_id(self.account_id)
         with patch.object(web_outlook_app, 'fetch_forward_candidates', return_value={
             'success': True, 'emails': items,
-        }), patch.object(web_outlook_app, 'fetch_forward_detail', side_effect=lambda _account, message_id, _folder: details[message_id]) as detail_mock, patch.object(
+        }), patch.object(web_outlook_app, 'fetch_forward_detail', side_effect=lambda _account, message_id, _folder, *_args, **_kwargs: details[message_id]) as detail_mock, patch.object(
             web_outlook_app, 'send_forward_email', return_value=True,
         ) as email_mock, patch.object(
             web_outlook_app, 'send_forward_telegram', return_value=telegram_success,

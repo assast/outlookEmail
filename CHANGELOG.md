@@ -6,6 +6,11 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+## [3.0.39] - 2026-12-20
+
+### Fixed
+- 修复 Outlook 账号经 IMAP 取信时后台转发提示「获取邮件详情失败」、邮件漏转发且转发游标停滞的问题（issue #125）：转发详情改为沿用邮件列表实际使用的协议（含 Graph 失败后回退 IMAP 的场景）和服务器（含回退到旧版 IMAP 服务器的场景）读取，Graph 列表与通用 IMAP 账号行为不变。
+
 ## [3.0.38] - 2026-12-10
 
 ### Added

@@ -337,7 +337,7 @@ def test_feishu_only_job_honors_keywords_and_reports_success(client):
         {'id': 'filtered', 'folder': 'inbox', 'date': '2026-10-24T02:00:00Z'},
     ]
     with patch.object(web, 'fetch_forward_candidates', return_value={'success': True, 'emails': items}), patch.object(
-        web, 'fetch_forward_detail', side_effect=lambda _account, message_id, _folder: {
+        web, 'fetch_forward_detail', side_effect=lambda _account, message_id, _folder, *_args, **_kwargs: {
             'id': message_id, 'subject': 'NOTICE' if message_id == 'match' else 'newsletter',
             'to': 'recipient@example.com', 'cc': 'team@example.com', 'body': 'hello',
         },

@@ -289,6 +289,41 @@ def test_oauth_imap_uses_stable_uids_for_list_detail_and_raw(mailbox_api, monkey
     assert b'Subject: Mail B' in raw
 
 
+def test_oauth_imap_detail_honors_listing_server_and_rejects_unknown_hosts(mailbox_api, monkeypatch):
+    box, _client = mailbox_api
+    box.search_ok = True
+    hosts = []
+
+    def connect(host, *args, **kwargs):
+        hosts.append(host)
+        return Connection(box)
+
+    monkeypatch.setattr(mail_app, 'get_access_token_imap_result',
+                        lambda *args: {'success': True, 'access_token': 'fixture-token'})
+    monkeypatch.setattr(mail_app.imaplib, 'IMAP4_SSL', connect)
+    listing = mail_app.get_emails_imap_with_server('reader@outlook.com', 'client', 'refresh')
+    assert listing['success'], listing
+    item = next(item for item in listing['emails'] if item['subject'] == 'Mail B')
+    hosts.clear()  # 列表阶段固定先连新服务器，详情阶段单独断言
+
+    old_result = mail_app.get_email_detail_imap_result(
+        'reader@outlook.com', 'client', 'refresh', item['id'], server=mail_app.IMAP_SERVER_OLD)
+    assert old_result['success'] and old_result['email']['subject'] == 'Mail B'
+    assert hosts == [mail_app.IMAP_SERVER_OLD]
+
+    hosts.clear()
+    default_result = mail_app.get_email_detail_imap_result(
+        'reader@outlook.com', 'client', 'refresh', item['id'])
+    assert default_result['success']
+    assert hosts == [mail_app.IMAP_SERVER_NEW]
+
+    hosts.clear()
+    unknown_result = mail_app.get_email_detail_imap_result(
+        'reader@outlook.com', 'client', 'refresh', item['id'], server='imap.evil.example')
+    assert unknown_result['success']
+    assert hosts == [mail_app.IMAP_SERVER_NEW]
+
+
 def test_uid_response_must_match_the_requested_identity(mailbox_api, monkeypatch):
     box, client = mailbox_api
     item = listed_b(client)
