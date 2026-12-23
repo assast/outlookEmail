@@ -4917,6 +4917,103 @@ def normalize_email_detail_error(error: Any, fallback_message: str = '获取邮�
     )
 
 
+def parse_graph_error_code_and_message(error_payload: Any) -> tuple[str, str]:
+    if not isinstance(error_payload, dict):
+        return '', ''
+    details = error_payload.get('details')
+    payload = details
+    if isinstance(details, str) and details.strip():
+        try:
+            payload = json.loads(details)
+        except json.JSONDecodeError:
+            payload = None
+    if isinstance(payload, dict):
+        error = payload.get('error')
+        if isinstance(error, dict):
+            return str(error.get('code') or '').strip(), str(error.get('message') or '').strip()
+    return '', ''
+
+
+def is_terminal_graph_detail_error(error_payload: Any) -> bool:
+    """Graph 已明确判定邮件编号不属于目标邮箱时，不应再回退 IMAP。"""
+    graph_code, _graph_message = parse_graph_error_code_and_message(error_payload)
+    return graph_code == 'ErrorInvalidMailboxItemId'
+
+
+def build_mailbox_mismatch_error(account: Dict[str, Any], message_id: str,
+                                 foreign_owner: str = '', graph_error: Any = None) -> Dict[str, Any]:
+    email_addr = str((account or {}).get('email') or '').strip()
+    graph_code, graph_message = parse_graph_error_code_and_message(graph_error)
+    details: Dict[str, Any] = {
+        'reason': 'mailbox_item_mismatch',
+        'account': email_addr,
+        'message_id_prefix': str(message_id or '')[:24],
+    }
+    if foreign_owner:
+        details['owner_account'] = foreign_owner
+    if graph_code:
+        details['graph_code'] = graph_code
+    if graph_message:
+        details['graph_message'] = graph_message
+    if isinstance(graph_error, dict) and graph_error.get('status'):
+        details['graph_status'] = graph_error.get('status')
+
+    message = f'该邮件不属于当前账号 {email_addr}，请刷新邮件列表后重试'
+    if foreign_owner:
+        message = f'该邮件不属于当前账号 {email_addr}（该邮件属于 {foreign_owner}），请刷新邮件列表后重试'
+    error_payload = build_error_payload(
+        'EMAIL_DETAIL_MAILBOX_MISMATCH',
+        message,
+        'EmailDetailError',
+        400,
+        details,
+    )
+    return {
+        'success': False,
+        'error': error_payload,
+        'method': 'Graph API' if graph_error else '',
+        'details': {'graph': graph_error} if graph_error else {},
+        'attempted': ['graph'] if graph_error else [],
+    }
+
+
+def find_retained_normal_mail_other_owner(account: Dict[str, Any], message_id: str,
+                                          id_mode: str = '') -> str:
+    """本地保留表中同一 Graph 邮件编号只属于其他账号时返回其邮箱。"""
+    account_id = int((account or {}).get('id') or 0)
+    provider_message_id = str(message_id or '').strip()
+    normalized_mode = str(id_mode or '').strip().lower()
+    if not account_id or not provider_message_id:
+        return ''
+    if normalized_mode and normalized_mode != 'graph':
+        return ''
+    if provider_message_id.startswith('imap:'):
+        return ''
+    try:
+        db = get_db()
+        own_row = db.execute(
+            '''SELECT 1 FROM retained_normal_mail_messages
+               WHERE provider_message_id = ? AND account_id = ?
+                 AND (id_mode = 'graph' OR id_mode = '')
+               LIMIT 1''',
+            (provider_message_id, account_id),
+        ).fetchone()
+        if own_row:
+            return ''
+        foreign_row = db.execute(
+            '''SELECT a.email AS email
+               FROM retained_normal_mail_messages m
+               JOIN accounts a ON a.id = m.account_id
+               WHERE m.provider_message_id = ? AND m.account_id != ?
+                 AND (m.id_mode = 'graph' OR m.id_mode = '')
+               LIMIT 1''',
+            (provider_message_id, account_id),
+        ).fetchone()
+    except Exception:
+        return ''
+    return str(foreign_row['email'] or '').strip() if foreign_row else ''
+
+
 def fetch_email_detail_for_account(account, message_id, method='graph', folder='inbox',
                                    id_mode='', prefer_local=False, strict_id_mode=False,
                                    force_method=False):
@@ -4937,6 +5034,9 @@ def fetch_email_detail_for_account(account, message_id, method='graph', folder='
     fallback_proxy_urls = get_account_proxy_failover_urls(account)
 
     if prefer_local and is_normal_mail_local_retention_enabled():
+        foreign_owner = find_retained_normal_mail_other_owner(account, message_id, id_mode)
+        if foreign_owner:
+            return build_mailbox_mismatch_error(account, message_id, foreign_owner=foreign_owner)
         retained_detail = fetch_retained_normal_mail_detail(account, folder, message_id, id_mode)
         if retained_detail and not retained_detail_has_incomplete_attachment_metadata(retained_detail):
             return retained_detail
@@ -4978,6 +5078,8 @@ def fetch_email_detail_for_account(account, message_id, method='graph', folder='
                     record_outlook_mail_channel(account, 'graph')
                 return graph_result
             attempts['graph'] = graph_result.get('error')
+            if is_terminal_graph_detail_error(attempts['graph']):
+                return build_mailbox_mismatch_error(account, message_id, graph_error=attempts['graph'])
             continue
 
         imap_result = fetch_oauth_imap_detail_response(

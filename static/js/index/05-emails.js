@@ -346,7 +346,28 @@
         }
 
         function isCurrentMailboxContext(context) {
+            if (!context) {
+                return false;
+            }
+            if (context.requestId !== undefined && context.requestId !== emailListRequestSeq) {
+                return false;
+            }
             return currentAccount === context.account && currentFolder === context.folder;
+        }
+
+        function beginMailboxListContextChange() {
+            emailListRequestSeq += 1;
+            currentEmails = [];
+            currentSkip = 0;
+            hasMoreEmails = false;
+            pendingNewMailSyncs.clear();
+            backgroundMailboxSyncs.clear();
+            selectedEmailIds.clear();
+            if (typeof updateEmailBatchActionBar === 'function') {
+                updateEmailBatchActionBar();
+            }
+            hideNewMailNotice();
+            setMailSyncStatus('');
         }
 
         function updateEmailListHeader(methodLabel, emailCount) {
@@ -459,6 +480,9 @@
         }
 
         function applyEmailListResponse(cacheKey, data, options = {}) {
+            if (options.context && !isCurrentMailboxContext(options.context)) {
+                return false;
+            }
             const emails = Array.isArray(data.emails) ? data.emails : [];
             const { method, remoteMethod, methodLabel, disableLoadMore } = getEmailListMethodMetadata(data, options);
 
@@ -474,6 +498,7 @@
             updateEmailListHeader(methodLabel, currentEmails.length);
             renderEmailList(currentEmails);
             scheduleEmailListLoadCheck(80);
+            return true;
         }
 
         function getPendingNewMailSyncKey(account = currentAccount, folder = currentFolder) {
@@ -511,6 +536,7 @@
                 cacheKey,
                 data,
                 options: { ...options },
+                context: options.context || null,
                 newlySyncedRows
             });
             announceNewlySyncedEmailRows(data, newlySyncedRows, options.folder, syncKey);
@@ -521,6 +547,12 @@
         function applyPendingNewMailSync(syncKey = getPendingNewMailSyncKey()) {
             const pending = pendingNewMailSyncs.get(syncKey);
             if (!pending) {
+                hideNewMailNotice();
+                return false;
+            }
+            const pendingContext = pending.context || pending.options?.context || null;
+            if (pendingContext && !isCurrentMailboxContext(pendingContext)) {
+                pendingNewMailSyncs.delete(syncKey);
                 hideNewMailNotice();
                 return false;
             }
@@ -569,6 +601,9 @@
 
 
         function applyMergedRemoteEmailSync(cacheKey, data, options = {}) {
+            if (options.context && !isCurrentMailboxContext(options.context)) {
+                return { emails: Array.isArray(currentEmails) ? currentEmails : [], newEmails: [] };
+            }
             const syncKey = getPendingNewMailSyncKey(options.context?.account, options.context?.folder);
             if (options.announceNewRows === true && Number(data.new_count || 0) > 0) {
                 return queuePendingNewMailSync(syncKey, cacheKey, data, options);
@@ -589,16 +624,21 @@
             return mergedResult;
         }
 
-        async function tryRenderLocalRetainedEmails(email, cacheKey) {
+        async function tryRenderLocalRetainedEmails(email, cacheKey, context = null) {
             if (!isNormalMailLocalRetentionEnabled()) {
                 setMailSyncStatus('本地存储未启用');
                 return false;
             }
+            const requestContext = context || {
+                account: email,
+                folder: currentFolder,
+                requestId: emailListRequestSeq
+            };
             try {
                 const response = await fetchWithTimeout(
                     buildEmailListRequestUrl(email, {
                         source: 'local',
-                        folder: currentFolder,
+                        folder: requestContext.folder,
                         skip: 0,
                         top: 20
                     }),
@@ -608,6 +648,9 @@
                     }
                 );
                 const data = await response.json();
+                if (!isCurrentMailboxContext(requestContext)) {
+                    return false;
+                }
                 const retainedEmails = Array.isArray(data.emails) ? data.emails : [];
                 if (!data.success || retainedEmails.length === 0) {
                     return false;
@@ -615,7 +658,8 @@
 
                 applyEmailListResponse(cacheKey, data, {
                     method: 'local',
-                    methodLabel: data.method || 'Local Retention'
+                    methodLabel: data.method || 'Local Retention',
+                    context: requestContext
                 });
                 return true;
             } catch (error) {
@@ -693,6 +737,9 @@
             }
 
             const fetchErrorDetails = data.details || (data.error ? { error: data.error } : {});
+            if (options.context && !isCurrentMailboxContext(options.context)) {
+                return false;
+            }
             if (options.preserveCurrentListOnError === true) {
                 window._lastFetchErrorDetails = fetchErrorDetails;
                 if (!options.context || isCurrentMailboxContext(options.context)) {
@@ -724,18 +771,21 @@
             return false;
         }
 
-        function startBackgroundRemoteMailboxSync(email, cacheKey) {
-            const context = {
+        function startBackgroundRemoteMailboxSync(email, cacheKey, mailboxContext = null) {
+            const context = mailboxContext || {
                 account: email,
-                folder: currentFolder
+                folder: currentFolder,
+                requestId: emailListRequestSeq
             };
             const syncKey = `${context.account}_${context.folder}`;
             if (backgroundMailboxSyncs.has(syncKey)) {
                 return;
             }
+            const syncToken = { context };
+            backgroundMailboxSyncs.set(syncKey, syncToken);
 
             setEmailListLoadingState(true, { background: true });
-            const syncPromise = fetchRemoteEmails(email, cacheKey, {
+            fetchRemoteEmails(email, cacheKey, {
                 folder: context.folder,
                 method: getRemoteMailboxMethodFallback(),
                 context,
@@ -751,46 +801,68 @@
                     showBackgroundMailFetchErrorModal(context, { browser: browserError });
                 }
             }).finally(() => {
-                backgroundMailboxSyncs.delete(syncKey);
+                if (backgroundMailboxSyncs.get(syncKey) === syncToken) {
+                    backgroundMailboxSyncs.delete(syncKey);
+                }
                 if (isCurrentMailboxContext(context)) {
                     setEmailListLoadingState(false);
                 }
             });
-            backgroundMailboxSyncs.set(syncKey, syncPromise);
         }
 
         // 加载邮件列表
         async function loadEmails(email, forceRefresh = false) {
             const container = document.getElementById('emailList');
+            if (currentAccount !== email) {
+                return;
+            }
+            const context = {
+                account: email,
+                folder: currentFolder,
+                requestId: ++emailListRequestSeq
+            };
 
             // 切换账号/刷新时清除选中状态
             selectedEmailIds.clear();
             updateEmailBatchActionBar();
             hideNewMailNotice();
-            pendingNewMailSyncs.delete(getPendingNewMailSyncKey(email, currentFolder));
+            pendingNewMailSyncs.delete(getPendingNewMailSyncKey(email, context.folder));
             setMailSyncStatus('');
 
-            const cacheKey = `${email}_${currentFolder}`;
-            const cache = !forceRefresh ? getEmailListCacheEntry(email, currentFolder) : null;
+            const cacheKey = `${email}_${context.folder}`;
+            const cache = !forceRefresh ? getEmailListCacheEntry(email, context.folder) : null;
             if (cache) {
-                applyEmailListCache(cache, { scheduleLoadCheck: false });
+                applyEmailListCache(cache, { scheduleLoadCheck: false, account: email, folder: context.folder });
                 return;
             }
 
             setEmailListLoadingState(true);
+            currentEmails = [];
             currentSkip = 0;
             hasMoreEmails = true;
             container.innerHTML = '<div class="loading"><div class="loading-spinner"></div></div>';
             let startedBackgroundSync = false;
 
             try {
-                if (isNormalMailboxListRequest() && await tryRenderLocalRetainedEmails(email, cacheKey)) {
-                    startBackgroundRemoteMailboxSync(email, cacheKey);
+                if (isNormalMailboxListRequest() && await tryRenderLocalRetainedEmails(email, cacheKey, context)) {
+                    if (!isCurrentMailboxContext(context)) {
+                        return;
+                    }
+                    startBackgroundRemoteMailboxSync(email, cacheKey, context);
                     startedBackgroundSync = true;
                     return;
                 }
-                await fetchRemoteEmails(email, cacheKey);
+                if (!isCurrentMailboxContext(context)) {
+                    return;
+                }
+                await fetchRemoteEmails(email, cacheKey, {
+                    folder: context.folder,
+                    context
+                });
             } catch (error) {
+                if (!isCurrentMailboxContext(context)) {
+                    return;
+                }
                 const browserError = buildBrowserMailFetchError(error);
                 const errorMessage = getFetchErrorMessage(error);
                 setMailSyncStatus('');
@@ -800,7 +872,7 @@
                     actionTitle: '刷新邮件列表'
                 });
             } finally {
-                if (!startedBackgroundSync) {
+                if (!startedBackgroundSync && isCurrentMailboxContext(context)) {
                     setEmailListLoadingState(false);
                 }
             }
