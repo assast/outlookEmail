@@ -30,6 +30,7 @@
             currentFolder = 'all'; // 重置为全部邮件
             currentEmailId = null;
             currentEmailDetail = null;
+            beginMailboxListContextChange();
 
             document.getElementById('currentAccount').classList.add('show');
             document.getElementById('currentAccountEmail').textContent = email;
@@ -59,7 +60,7 @@
 
             // 检查缓存
             if (cache) {
-                applyEmailListCache(cache, { scheduleLoadCheck: false });
+                applyEmailListCache(cache, { scheduleLoadCheck: false, account: email, folder: 'all' });
             } else {
                 document.getElementById('emailList').innerHTML = `
                     <div class="empty-state">

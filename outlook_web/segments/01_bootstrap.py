@@ -2555,6 +2555,11 @@ def init_db_schema(conn):
     )
 
     cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_retained_normal_mail_messages_provider_id
+        ON retained_normal_mail_messages(provider_message_id, id_mode, account_id)
+    ''')
+
+    cursor.execute('''
         CREATE INDEX IF NOT EXISTS idx_forwarding_logs_account_created
         ON forwarding_logs(account_id, created_at)
     ''')

@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sys
 import tempfile
@@ -137,6 +138,115 @@ class EmailDetailErrorTests(unittest.TestCase):
         self.assertEqual(payload['details']['graph']['code'], 'EMAIL_DETAIL_FETCH_FAILED')
         self.assertEqual(payload['details']['graph']['status'], 404)
         self.assertEqual(payload['details']['imap_new']['message'], 'IMAP also failed')
+
+    def test_graph_invalid_mailbox_item_id_returns_terminal_error_without_imap_fallback(self):
+        message_id = 'AQMkAGI2ForeignMessageId000001'
+        graph_error = web_outlook_app.build_error_payload(
+            'EMAIL_DETAIL_FETCH_FAILED',
+            '获取邮件详情失败',
+            'GraphAPIError',
+            404,
+            {
+                'error': {
+                    'code': 'ErrorInvalidMailboxItemId',
+                    'message': "Item AQMkAGI2ForeignMessageId000001 doesn't belong to the targeted mailbox.",
+                },
+            },
+        )
+        with patch.object(
+            web_outlook_app,
+            'get_email_detail_graph_result',
+            return_value={'success': False, 'error': graph_error},
+        ) as graph_mock, patch.object(
+            web_outlook_app,
+            'get_email_detail_imap_result',
+        ) as imap_mock:
+            response = self.client.get(
+                f'/api/email/detail-error@example.com/{message_id}'
+                '?method=graph&folder=inbox&id_mode=graph'
+            )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertFalse(payload['success'])
+        self.assertEqual(payload['error']['code'], 'EMAIL_DETAIL_MAILBOX_MISMATCH')
+        self.assertEqual(payload['error']['status'], 400)
+        self.assertIn('detail-error@example.com', payload['error']['message'])
+        self.assertIn('不属于', payload['error']['message'])
+        details = json.loads(payload['error']['details'])
+        self.assertEqual(details['reason'], 'mailbox_item_mismatch')
+        self.assertEqual(details['graph_code'], 'ErrorInvalidMailboxItemId')
+        self.assertEqual(details['graph_status'], 404)
+        self.assertEqual(details['message_id_prefix'], message_id[:24])
+        self.assertEqual(payload['attempted'], ['graph'])
+        self.assertNotIn('imap_new', payload.get('details') or {})
+        graph_mock.assert_called_once()
+        imap_mock.assert_not_called()
+
+    def test_detail_request_for_retained_mail_owned_by_another_account_returns_mismatch_without_network(self):
+        message_id = 'AQMkAGI2SharedGraphMessageId000001'
+        with self.app.app_context():
+            added = web_outlook_app.add_account(
+                'owner-b@example.com',
+                'password',
+                'client-id-b',
+                'refresh-token-b',
+                group_id=1,
+                account_type='outlook',
+                provider='outlook',
+            )
+            self.assertTrue(added)
+            owner_account = web_outlook_app.get_account_by_email('owner-b@example.com')
+            inserted = web_outlook_app.upsert_retained_normal_mail_detail(
+                owner_account,
+                'inbox',
+                message_id,
+                {
+                    'id': message_id,
+                    'subject': 'Owner B mail',
+                    'from': 'sender@example.com',
+                    'to': 'owner-b@example.com',
+                    'cc': '',
+                    'date': '2026-12-22T05:00:00Z',
+                    'body': 'body of owner B',
+                    'body_type': 'text',
+                },
+                'graph',
+                'graph',
+                'graph',
+            )
+            self.assertTrue(inserted)
+            self.assertTrue(web_outlook_app.set_setting('normal_mail_local_retention_enabled', 'true'))
+            web_outlook_app.clear_normal_mail_local_retention_enabled_cache()
+            web_outlook_app.get_db().commit()
+        self.addCleanup(self._disable_local_retention)
+
+        with patch.object(web_outlook_app, 'get_email_detail_graph_result') as graph_mock, patch.object(
+            web_outlook_app, 'get_email_detail_imap_result',
+        ) as imap_mock:
+            response = self.client.get(
+                f'/api/email/detail-error@example.com/{message_id}'
+                '?method=graph&folder=inbox&prefer_local=1&id_mode=graph'
+            )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertFalse(payload['success'])
+        self.assertEqual(payload['error']['code'], 'EMAIL_DETAIL_MAILBOX_MISMATCH')
+        self.assertEqual(payload['error']['status'], 400)
+        self.assertIn('detail-error@example.com', payload['error']['message'])
+        self.assertIn('owner-b@example.com', payload['error']['message'])
+        details = json.loads(payload['error']['details'])
+        self.assertEqual(details['reason'], 'mailbox_item_mismatch')
+        self.assertEqual(details['owner_account'], 'owner-b@example.com')
+        self.assertEqual(details['message_id_prefix'], message_id[:24])
+        graph_mock.assert_not_called()
+        imap_mock.assert_not_called()
+
+    def _disable_local_retention(self):
+        with self.app.app_context():
+            web_outlook_app.set_setting('normal_mail_local_retention_enabled', 'false')
+            web_outlook_app.clear_normal_mail_local_retention_enabled_cache()
 
     def test_graph_failure_imap_success_returns_detail(self):
         email_detail = {

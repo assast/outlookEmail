@@ -6,6 +6,12 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+## [3.0.41] - 2026-12-23
+
+### Fixed
+- 修复邮件列表跨账号串号导致的详情误报 401 `IMAP_AUTH_FAILED`（issue #126）：切换账号或文件夹时清空当前列表并使进行中的列表/「加载更多」请求失效，异步响应按账号、文件夹和请求序号校验归属后再渲染，后台同步与待确认新邮件不再合并到其他账号的列表。
+- 邮件详情遇到 Graph 明确返回 `ErrorInvalidMailboxItemId`（邮件编号不属于当前邮箱）时不再回退 IMAP，直接返回「该邮件不属于当前账号」的终态错误，并在错误详情中保留 Graph 原始错误与邮件编号前缀；开启本地保留时，若该 Graph 邮件编号只属于其他账号，会在发起网络请求前直接拒绝并提示实际所属账号。
+
 ## [3.0.40] - 2026-12-20
 
 ### Fixed

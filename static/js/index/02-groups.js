@@ -2044,6 +2044,7 @@
             }
             currentEmailId = null;
             currentEmailDetail = null;
+            beginMailboxListContextChange();
             currentEmails = [];
             currentSkip = 0;
             hasMoreEmails = true;

@@ -6,6 +6,7 @@
         let currentAccountSummary = null;
         let currentGroupId = null;
         let currentEmails = [];
+        let emailListRequestSeq = 0;
         let currentMethod = 'graph';
         let currentFolder = 'all'; // 当前文件夹：all / inbox / junkemail / deleteditems
         let isListVisible = true;
@@ -427,7 +428,10 @@
             return null;
         }
 
-        function applyEmailListCache(cache, { scheduleLoadCheck = true } = {}) {
+        function applyEmailListCache(cache, { scheduleLoadCheck = true, account = '', folder = '' } = {}) {
+            if (account && !isCurrentMailboxContext({ account, folder })) {
+                return false;
+            }
             currentEmails = Array.isArray(cache?.emails) ? cache.emails : [];
             hasMoreEmails = cache?.has_more === true;
             currentSkip = getNextEmailSkipFromCache(cache);
@@ -448,6 +452,7 @@
             if (scheduleLoadCheck) {
                 scheduleEmailListLoadCheck(0);
             }
+            return true;
         }
 
         function invalidateEmailListCache(account, folder = 'all') {
@@ -1984,6 +1989,11 @@
                 applyPendingNewMailSync();
             }
 
+            const requestContext = {
+                account: currentAccount,
+                folder: currentFolder,
+                requestId: emailListRequestSeq
+            };
             isLoadingMore = true;
             const nextSkip = Math.max(Number(currentSkip) || 0, Array.isArray(currentEmails) ? currentEmails.length : 0);
             currentSkip = nextSkip;
@@ -2013,6 +2023,12 @@
                     }
                 );
                 const data = await response.json();
+
+                if (!isCurrentMailboxContext(requestContext)) {
+                    const staleLoadingEl = document.getElementById('loadingMore');
+                    if (staleLoadingEl) staleLoadingEl.remove();
+                    return;
+                }
 
                 if (data.success && data.emails.length > 0) {
                     // 追加新邮件到列表
@@ -2083,14 +2099,18 @@
             } catch (error) {
                 const loadingEl = document.getElementById('loadingMore');
                 if (loadingEl) loadingEl.remove();
-                showToast(isTimeoutAbortError(error) ? '加载更多邮件超时' : '加载失败', 'error');
+                if (isCurrentMailboxContext(requestContext)) {
+                    showToast(isTimeoutAbortError(error) ? '加载更多邮件超时' : '加载失败', 'error');
+                }
             } finally {
                 isLoadingMore = false;
-                // 启用按钮
-                if (refreshBtn) {
-                    refreshBtn.disabled = false;
+                if (isCurrentMailboxContext(requestContext)) {
+                    // 启用按钮
+                    if (refreshBtn) {
+                        refreshBtn.disabled = false;
+                    }
+                    folderTabs.forEach(tab => tab.disabled = false);
                 }
-                folderTabs.forEach(tab => tab.disabled = false);
             }
         }
 
@@ -2101,6 +2121,7 @@
             currentFolder = folder;
             currentEmailId = null;
             currentEmailDetail = null;
+            beginMailboxListContextChange();
 
             // 更新按钮状态
             document.querySelectorAll('.folder-tab').forEach(tab => {
@@ -2111,7 +2132,7 @@
 
             // 检查是否有缓存
             if (cache) {
-                applyEmailListCache(cache, { scheduleLoadCheck: false });
+                applyEmailListCache(cache, { scheduleLoadCheck: false, account: currentAccount, folder });
             } else {
                 // 清空邮件列表，显示提示
                 document.getElementById('emailList').innerHTML = `

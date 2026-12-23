@@ -926,7 +926,7 @@
                             <span class="release-notice-badge">最新</span>
                         </div>
                         <ul>
-                            <li>修复 Docker 在线更新在 DOCKER_UPDATE_API_VERSION 高于宿主机 Docker 支持的最高 API 版本时不可用的问题：现在会自动按 daemon 返回的最高支持版本重试，并沿用该版本执行更新。</li>
+                            <li>修复邮件列表跨账号串号导致详情误报 401 IMAP_AUTH_FAILED（issue #126）：切换账号或文件夹时清空列表并使旧请求失效，邮件详情遇到 Graph 明确返回邮件不属于当前邮箱时直接返回清晰错误，不再被 IMAP 回退掩盖。</li>
                         </ul>
                     </div>
                 </div>
