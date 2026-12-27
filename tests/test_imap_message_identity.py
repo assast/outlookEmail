@@ -180,6 +180,32 @@ def test_detail_and_raw_survive_expunge_of_an_earlier_message(mailbox_api):
     assert raw['success'] and 'Subject: Mail B' in raw['raw']
 
 
+def test_plus_alias_detail_raw_and_attachments_resolve_primary_account(mailbox_api):
+    box, client = mailbox_api
+    item = listed_b(client)
+    plus_email = 'identity+secure@aliyun.com'
+    query = f'?method=imap&folder=inbox&id_mode={item["id_mode"]}&prefer_local=0'
+
+    listing = client.get(f'/api/emails/{plus_email}?folder=inbox&prefer_local=0').get_json()
+    assert listing['success'], listing
+
+    result = client.get(f'/api/email/{plus_email}/{item["id"]}{query}').get_json()
+    assert result['success'], result
+    assert result['email']['subject'] == 'Mail B'
+
+    raw = client.get(f'/api/email/{plus_email}/{item["id"]}/raw{query}').get_json()
+    assert raw['success'] and 'Subject: Mail B' in raw['raw']
+
+    attachment_id = result['email']['attachments'][0]['id']
+    attachment = client.get(f'/api/email/{plus_email}/{item["id"]}/attachments/{attachment_id}{query}')
+    assert attachment.status_code == 200
+    assert attachment.data == b'Mail B'
+
+    download_all = client.get(f'/api/email/{plus_email}/{item["id"]}/attachments/download-all{query}')
+    assert download_all.status_code == 200
+    assert download_all.mimetype == 'application/zip'
+
+
 def test_deleted_uid_is_not_reinterpreted_as_a_sequence(mailbox_api):
     box, client = mailbox_api
     box.search_ok = True
