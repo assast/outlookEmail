@@ -4823,7 +4823,7 @@ def api_delete_emails():
 @login_required
 def api_get_raw_email(email_addr, message_id):
     """获取原始 MIME 邮件源码。"""
-    account = get_account_by_email(email_addr)
+    account = resolve_account_for_email_api(email_addr)
 
     if not account:
         return jsonify({'success': False, 'error': '账号不存在'})
@@ -5108,7 +5108,7 @@ def fetch_email_detail_for_account(account, message_id, method='graph', folder='
 @login_required
 def api_get_email_detail(email_addr, message_id):
     """获取邮件详情"""
-    account = get_account_by_email(email_addr)
+    account = resolve_account_for_email_api(email_addr)
     if not account:
         return jsonify({'success': False, 'error': '账号不存在'})
 
@@ -5342,7 +5342,7 @@ def stream_email_attachments_zip(account, method, message_id, attachments, folde
 @login_required
 def api_download_all_email_attachments(email_addr, message_id):
     """打包下载邮件所有附件"""
-    account = get_account_by_email(email_addr)
+    account = resolve_account_for_email_api(email_addr)
     if not account:
         return jsonify({'success': False, 'error': '账号不存在'})
 
@@ -5389,7 +5389,7 @@ def api_download_all_email_attachments(email_addr, message_id):
 @login_required
 def api_download_email_attachment(email_addr, message_id, attachment_id):
     """下载邮件附件"""
-    account = get_account_by_email(email_addr)
+    account = resolve_account_for_email_api(email_addr)
     if not account:
         return jsonify({'success': False, 'error': '账号不存在'})
 

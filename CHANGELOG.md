@@ -6,6 +6,11 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+## [3.0.42] - 2026-12-27
+
+### Fixed
+- 邮件详情、原始 MIME 与附件下载接口支持 plus 地址回退到主邮箱（与邮件列表 v2 一致），修复 `user+tag@domain` 取详情返回「账号不存在」导致验证码无法提取的问题。
+
 ## [3.0.41] - 2026-12-23
 
 ### Fixed
