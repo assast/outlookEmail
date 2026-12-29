@@ -21,6 +21,11 @@
 
 如果 `SECRET_KEY` 被改掉，已保存的 Refresh Token、API Key、邮箱密码等敏感数据将无法解密。
 
+## 3.0.44 升级说明
+
+- 从 3.0.43 升级无需手动迁移数据库或更改环境变量。升级完成后请刷新已打开的页面，载入新版收件箱和按需加载的管理脚本。
+- Web 端的 `POST /api/emails/mark-read` 和 `POST /api/emails/delete` 保留原有 ID 字段，并在批量处理结果中增加 `successful_items`。每项包含 `folder`、`id_mode` 和 `id`。如果自定义客户端同时处理多个文件夹，请在当前账号下用这三个字段一起识别邮件。旧版响应缺少明细且同号邮件部分成功时，请重新读取相关文件夹。
+
 ## 3.0.30 升级说明
 
 - 修复 IMAP 邮件删除后因序列号变化而读错详情、附件或误删其他邮件的问题。列表统一返回 UID；服务器提供 UIDVALIDITY 时，ID 为 `imap:<UIDVALIDITY>:<UID>`，API 客户端应重新同步列表并原样传回 ID。
