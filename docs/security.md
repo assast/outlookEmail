@@ -115,7 +115,8 @@ SELECT * FROM audit_logs WHERE action = 'export' ORDER BY created_at DESC;
 **前端防护：**
 - 用户输入自动转义（escapeHtml）
 - 邮件内容使用 DOMPurify 净化
-- iframe 沙箱隔离（sandbox="allow-same-origin"）
+- 主面板与全屏阅读使用相同的 iframe 沙箱，保留 `allow-same-origin` 用于测量正文高度。分享页和浏览器扩展不授予同源权限。
+- 邮件中的网页链接使用 `target="_blank" rel="noopener noreferrer"`，在新标签页打开，不传递来源地址。沙箱通过 `allow-popups allow-popups-to-escape-sandbox` 允许新页面独立运行，邮件自身仍禁止执行脚本和跳转顶层页面。
 
 **后端防护：**
 - 输入净化函数（sanitize_input）

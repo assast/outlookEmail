@@ -1284,9 +1284,7 @@
     if (String(bodyType || '').toLowerCase() === 'html') {
       renderedHtmlBodies.set(targetId, [targetId, body, bodyType, email]);
       const blockRemote = blockRemoteImages && !remoteImagesAllowed;
-      const { html, blocked } = blockRemote
-        ? window.RemoteContentPolicy.blockRemoteContent(body || '', {})
-        : { html: window.DOMPurify.sanitize(body || ''), blocked: 0 };
+      const { html, blocked } = window.RemoteContentPolicy.prepareEmailContent(body, {}, blockRemote);
       if (blocked > 0) {
         const notice = document.createElement('div');
         notice.className = 'remote-images-notice';
@@ -1300,7 +1298,7 @@
       const iframe = document.createElement('iframe');
       iframe.className = 'mail-frame';
       iframe.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
-      iframe.srcdoc = `<!doctype html><meta charset="utf-8">${blockRemote ? window.RemoteContentPolicy.BLOCKING_CSP_META : ''}<base target="_blank"><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.5;color:#172033;margin:12px;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>${html}`;
+      iframe.srcdoc = `<!doctype html><meta charset="utf-8">${blockRemote ? window.RemoteContentPolicy.BLOCKING_CSP_META : ''}<style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.5;color:#172033;margin:12px;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>${html}`;
       target.appendChild(iframe);
       return;
     }

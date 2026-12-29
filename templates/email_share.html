@@ -175,8 +175,8 @@
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='js/remote-content-policy.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/email-share.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/remote-content-policy.js', v=share_asset_hash) }}"></script>
+    <script src="{{ url_for('static', filename='js/email-share.js', v=share_asset_hash) }}"></script>
 </body>
 
 </html>
