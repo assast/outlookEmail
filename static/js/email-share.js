@@ -464,11 +464,9 @@
             const blockRemote = isRemoteImageBlockingEnabled() && !remoteImagesAllowed;
             let safeHtml = escapeHtml(body);
             let blocked = 0;
-            if (window.DOMPurify && blockRemote) {
-                ({ html: safeHtml, blocked } = window.RemoteContentPolicy.blockRemoteContent(body, {}));
-                safeHtml = window.RemoteContentPolicy.BLOCKING_CSP_META + safeHtml;
-            } else if (window.DOMPurify) {
-                safeHtml = window.DOMPurify.sanitize(body);
+            if (window.DOMPurify) {
+                ({ html: safeHtml, blocked } = window.RemoteContentPolicy.prepareEmailContent(body, {}, blockRemote));
+                if (blockRemote) safeHtml = window.RemoteContentPolicy.BLOCKING_CSP_META + safeHtml;
             }
             const notice = blocked > 0
                 ? `<div class="remote-images-notice"><span>已拦截 ${blocked} 处远程图片或样式</span><button type="button" data-load-remote-images>加载此封图片</button></div>`

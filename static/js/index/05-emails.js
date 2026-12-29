@@ -1779,7 +1779,7 @@
                 (email.body && (email.body.includes('<html') || email.body.includes('<div') || email.body.includes('<p>')));
 
             const bodyContent = isHtml
-                ? `<iframe id="emailBodyFrame" sandbox="allow-same-origin" onload="adjustIframeHeight(this)"></iframe>`
+                ? `<iframe id="emailBodyFrame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" onload="adjustIframeHeight(this)"></iframe>`
                 : `<div class="email-body-text">${escapeHtml(email.body)}</div>`;
 
             const detailMetaRows = `
@@ -1841,7 +1841,6 @@
             if (isHtml) {
                 const iframe = document.getElementById('emailBodyFrame');
                 if (iframe) {
-                    let sanitizedBody;
                     // 信任模式（null）：不过滤；否则使用 DOMPurify 净化 HTML 内容，防止 XSS 攻击
                     const purifyConfig = isTrustedMode ? null : {
                         ALLOWED_TAGS: ['a', 'b', 'i', 'u', 'strong', 'em', 'p', 'br', 'div', 'span', 'img', 'table', 'tr', 'td', 'th', 'thead', 'tbody', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'code'],
@@ -1850,14 +1849,9 @@
                         FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button'],
                         FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur']
                     };
-                    // 信任模式同样受开关约束：不净化，只改写远程资源地址
                     const blockRemote = isRemoteImageBlockingEnabled() && !remoteImagesAllowed;
-                    let blockedRemoteCount = 0;
-                    if (blockRemote) {
-                        ({ html: sanitizedBody, blocked: blockedRemoteCount } = RemoteContentPolicy.blockRemoteContent(email.body, purifyConfig));
-                    } else {
-                        sanitizedBody = purifyConfig ? DOMPurify.sanitize(email.body, purifyConfig) : email.body;
-                    }
+                    const { html: sanitizedBody, blocked: blockedRemoteCount } =
+                        RemoteContentPolicy.prepareEmailContent(email.body, purifyConfig, blockRemote);
                     if (blockedRemoteCount > 0) {
                         const notice = document.createElement('div');
                         notice.className = 'remote-images-notice';
@@ -2084,18 +2078,13 @@
                     newIframe.style.border = 'none';
                     newIframe.style.backgroundColor = '#ffffff';
 
-                    // 复制原 iframe 的内容
-                    if (iframe.contentDocument) {
-                        const htmlContent = iframe.contentDocument.documentElement.outerHTML;
-                        newIframe.srcdoc = htmlContent;
-                    }
-
-                    content.appendChild(newIframe);
-
-                    // 调整 iframe 高度
+                    // 复用同一份正文及沙箱，避免重新序列化或在原 iframe 加载完成前读到空文档。
+                    newIframe.setAttribute('sandbox', iframe.getAttribute('sandbox'));
+                    newIframe.srcdoc = iframe.srcdoc;
                     newIframe.onload = function () {
                         adjustFullscreenIframeHeight(newIframe);
                     };
+                    content.appendChild(newIframe);
                 } else if (textContent) {
                     // 如果是纯文本邮件，直接克隆
                     const textClone = textContent.cloneNode(true);

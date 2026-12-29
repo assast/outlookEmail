@@ -859,6 +859,7 @@ def view_email_share(token):
         share_token=token,
         share_status=status,
         account_email=account_email,
+        share_asset_hash=compute_static_assets_hash(('js/remote-content-policy.js', 'js/email-share.js')),
         dompurify_asset_hash=get_dompurify_asset_hash(),
     )
 

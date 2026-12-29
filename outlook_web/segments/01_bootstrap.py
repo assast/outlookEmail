@@ -753,6 +753,7 @@ INDEX_CSS_FILES = (
     'css/index/16-refresh-strategy.css',
 )
 INDEX_JS_FILES = (
+    'js/remote-content-policy.js',
     'js/index/01-core.js',
     'js/index/02-groups.js',
     'js/index/03-temp-emails.js',

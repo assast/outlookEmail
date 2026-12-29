@@ -431,13 +431,13 @@
 
     function rewriteElement(el, onBlocked) {
         const tag = el.localName;
-        // 信任模式不净化，但脚本和事件属性同样能发请求（全屏查看的 iframe 没有 sandbox），开关开启时一并去掉。
+        // 信任模式不净化，但脚本和事件属性同样能发请求，开关开启时一并去掉。
         // 它们不一定是远程资源，不计入拦截数；净化模式下 DOMPurify 已经去掉。
         if (tag === 'script') {
             el.remove();
             return;
         }
-        // <noscript> 的内容在脚本关闭时（DOMParser、普通视图）按元素解析，脚本开启时（全屏查看）按纯文本解析，
+        // <noscript> 的内容在脚本关闭时按元素解析，脚本开启时按纯文本解析，
         // 两边会解析出不同的东西。脚本已经去掉，直接展开成子节点，两种解析结果一致；子节点仍在本轮遍历里改写。
         if (tag === 'noscript') {
             el.replaceWith(...el.childNodes);
@@ -524,10 +524,10 @@
     }
 
     // 所有元素，包括 <template> 内容里的（querySelectorAll 不进 template.content）
-    function* allElements(node) {
-        for (const el of node.querySelectorAll('*')) {
+    function* allElements(node, selector = '*') {
+        for (const el of node.querySelectorAll(selector)) {
             yield el;
-            if (el.localName === 'template' && el.content) yield* allElements(el.content);
+            if (el.localName === 'template' && el.content) yield* allElements(el.content, selector);
         }
     }
 
@@ -539,16 +539,36 @@
         }
     }
 
+    // 在净化后统一指定网页链接的目标，避免邮件自带的 target 或 <base> 覆盖阅读器策略。
+    function prepareEmailLinks(node) {
+        for (const link of allElements(node, 'a, area, base[target], template')) {
+            if (link.localName === 'template') continue;
+            link.removeAttribute('target');
+            if (link.localName === 'base') continue;
+            const href = trimUrl(link.getAttribute('href') ?? link.getAttribute('xlink:href'));
+            if (!href || href.startsWith('#')) continue;
+            // 只判断协议，不改写落点。相对链接及 //host 按网页地址处理。
+            try {
+                const { protocol } = new URL(href, LOCAL_BASES[0]);
+                if (protocol !== 'http:' && protocol !== 'https:') continue;
+            } catch {
+                continue;
+            }
+            link.setAttribute('target', '_blank');
+            link.setAttribute('rel', 'noopener noreferrer');
+        }
+    }
+
     /**
-     * 拦截远程资源后返回 { html, blocked }。
+     * 处理邮件链接并按需拦截远程资源，返回 { html, blocked }。
      * purifyConfig 为对象时先用 DOMPurify 净化（RETURN_DOM，不多一次序列化）；
-     * 为 null 时（信任模式）不净化，只用 DOMParser 解析后改写资源地址再序列化。
-     * 信任模式序列化后再解析可能冒出原本是惰性文本的元素（MathML、noembed 等解析差异，mXSS 类），
+     * 为 null 时（信任模式）不净化，用 DOMParser 解析后改写链接和资源地址再序列化。
+     * 拦截远程资源时，信任模式序列化后再解析可能冒出原本是惰性文本的元素（MathML、noembed 等解析差异，mXSS 类），
      * 所以按 iframe 的解析方式把输出再改写一遍，直到输出不再变化，保证 iframe 解析出的就是检查过的内容；
      * 3 遍不收敛或改写出错就退回默认净化。
      */
-    function blockRemoteContent(html, purifyConfig) {
-        if (purifyConfig) return rewriteOnce(html, purifyConfig);
+    function prepareEmailContent(html, purifyConfig, blockRemote = false) {
+        if (purifyConfig || !blockRemote) return rewriteOnce(html, purifyConfig, blockRemote);
         try {
             let result = rewriteOnce(html, null);
             for (let pass = 0; pass < 3; pass += 1) {
@@ -563,17 +583,20 @@
         return { html: fallback.html, blocked: fallback.blocked + 1 };
     }
 
-    function rewriteOnce(html, purifyConfig) {
+    function rewriteOnce(html, purifyConfig, blockRemote = true) {
         let blocked = 0;
         const onBlocked = () => { blocked += 1; };
         if (purifyConfig) {
             // 只改写 body 内部：输出是 body.innerHTML，<body> 自身的属性不会输出，也不计数。
             const body = root.DOMPurify.sanitize(String(html || ''), { ...purifyConfig, RETURN_DOM: true });
-            rewriteTree(body, onBlocked);
+            if (blockRemote) rewriteTree(body, onBlocked);
+            prepareEmailLinks(body);
             return { html: body.innerHTML, blocked };
         }
         // 阅读器把正文放进 <!DOCTYPE html> 文档的 <body> 里，这里按同样的上下文解析
         const doc = new DOMParser().parseFromString(`<!DOCTYPE html><body>${String(html || '')}`, 'text/html');
+        prepareEmailLinks(doc);
+        if (!blockRemote) return { html: doc.documentElement.outerHTML, blocked };
         // 远程 base 标志从这里起到改写结束都有效；中途出错（包括补全地址时）也要复位，否则会带到下一封邮件
         try {
             const base = Array.from(doc.getElementsByTagName('base')).find(item => item.namespaceURI === HTML_NS && item.hasAttribute('href'));
@@ -627,7 +650,8 @@
 
     root.RemoteContentPolicy = {
         BLOCKING_CSP_META,
-        blockRemoteContent,
+        prepareEmailContent,
+        blockRemoteContent: (html, purifyConfig) => prepareEmailContent(html, purifyConfig, true),
         provablyLocal,
         srcsetIsLocal,
         blockCssUrls,
