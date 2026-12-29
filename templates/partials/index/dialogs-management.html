@@ -951,6 +951,7 @@
         </div>
     </div>
 
+    <template id="uploadsPanel">
     <!-- Outlook 上传账号模态框 -->
     <div class="modal" id="outlookUploadAccountsModal" onmousedown="if(event.target === this) hideOutlookUploadAccountsModal()">
         <div class="modal-content" style="width: min(1740px, 96vw);">
@@ -1162,6 +1163,8 @@
         </div>
     </div>
 
+    </template>
+    <template id="projectsPanel">
     <!-- 项目管理模态框（入口默认隐藏，需在设置中开启） -->
     <div class="modal" id="projectManagementModal" onmousedown="if(event.target === this) hideProjectManagementModal()">
         <div class="modal-content" style="width: min(1240px, 96vw);">
@@ -1244,6 +1247,8 @@
             </div>
         </div>
     </div>
+
+    </template>
 
     <style>
         .upload-accounts-guide {

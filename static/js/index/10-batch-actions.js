@@ -3,9 +3,29 @@
         // ==================== 批量操作 ====================
 
         let accountSelectionMode = false;
+        // 选中项按账号 ID 保存。DOM 只负责展示和定位，不决定批量操作的目标。
+        const accountListView = { rows: [], selectedIds: new Set(), version: 0, isTemp: false };
         let accountSelectionAnchorId = null;
         let accountSelectionDragState = null;
         let accountSelectionSuppressClickUntil = 0;
+
+        function resetAccountListView(isTemp = false) {
+            accountListView.version++;
+            accountListView.isTemp = isTemp;
+            const hadSelection = accountListView.selectedIds.size > 0;
+            accountListView.rows = [];
+            accountListView.selectedIds.clear();
+            accountSelectionAnchorId = null;
+            accountSelectionDragState = null;
+            if (hadSelection) updateBatchActionBar();
+        }
+
+        function setAccountChecked(checkbox, checked) {
+            checkbox.checked = checked;
+            const id = String(checkbox.value);
+            if (checked) accountListView.selectedIds.add(id);
+            else accountListView.selectedIds.delete(id);
+        }
 
         function getAccountSelectionCheckboxes() {
             return Array.from(document.querySelectorAll('#accountList .account-select-checkbox'));
@@ -62,7 +82,7 @@
             const start = Math.min(fromIndex, toIndex);
             const end = Math.max(fromIndex, toIndex);
             for (let index = start; index <= end; index += 1) {
-                checkboxes[index].checked = checked;
+                setAccountChecked(checkboxes[index], checked);
             }
             return true;
         }
@@ -74,10 +94,9 @@
 
             if (event?.shiftKey && accountSelectionAnchorId) {
                 const anchor = getAccountSelectionCheckboxById(accountSelectionAnchorId);
-                if (anchor && setAccountSelectionRange(anchor, checkbox, checkbox.checked)) {
-                    event.preventDefault?.();
-                }
+                if (anchor) setAccountSelectionRange(anchor, checkbox, checkbox.checked);
             }
+            setAccountChecked(checkbox, checkbox.checked);
             setAccountSelectionAnchor(checkbox);
             updateBatchActionBar();
         }
@@ -125,7 +144,7 @@
                 return;
             }
             accountSelectionDragState.visitedIds.add(accountId);
-            checkbox.checked = accountSelectionDragState.targetChecked;
+            setAccountChecked(checkbox, accountSelectionDragState.targetChecked);
             setAccountSelectionAnchor(checkbox);
             updateBatchActionBar();
         }
@@ -223,8 +242,8 @@
 
         // 更新批量操作栏状态
         function updateBatchActionBar() {
-            const checked = Array.from(document.querySelectorAll('.account-select-checkbox:checked'));
-            const allCheckboxes = document.querySelectorAll('#accountList .account-select-checkbox');
+            const context = getMainAccountBatchSelectionContext();
+            const checked = context.selectedAccounts;
             const bar = document.getElementById('batchActionBar');
             const countSpan = document.getElementById('selectedCount');
             const selectAllBtn = document.getElementById('accountSelectAllBtn');
@@ -240,14 +259,14 @@
             const batchMoveGroupBtn = document.getElementById('batchMoveGroupBtn');
             const batchDeleteBtn = document.getElementById('batchDeleteAccountsBtn');
             const panel = document.getElementById('accountPanel');
-            const refreshableChecked = checked.filter(cb => cb.dataset.refreshable === 'true');
-            const autoAuthChecked = checked.filter(cb => (cb.dataset.accountType || 'outlook') !== 'imap');
-            const enableForwardingChecked = checked.filter(cb => cb.dataset.forwardEnabled !== 'true');
-            const disableForwardingChecked = checked.filter(cb => cb.dataset.forwardEnabled === 'true');
+            const refreshableChecked = checked.filter(account => account.account_type !== 'imap' && !isTempEmailGroup);
+            const autoAuthChecked = refreshableChecked;
+            const enableForwardingChecked = checked.filter(account => !account.forward_enabled);
+            const disableForwardingChecked = checked.filter(account => account.forward_enabled);
             const isForwardingUpdating = batchEnableForwardingBtn?.dataset.loading === 'true'
                 || batchDisableForwardingBtn?.dataset.loading === 'true';
             const isTempContext = !!isTempEmailGroup;
-            const loadedAccountCount = allCheckboxes.length;
+            const loadedAccountCount = accountListView.rows.length;
             const totalAccountCount = Number(accountPaginationState?.total) || loadedAccountCount;
             const isPartialPageLoaded = !isTempContext && totalAccountCount > loadedAccountCount;
             const loadedScopeSuffix = isPartialPageLoaded
@@ -405,7 +424,7 @@
                     batchDeleteBtn.textContent = '删除';
                 }
             }
-            syncAccountStatusBatchControls(getMainAccountBatchSelectionContext());
+            syncAccountStatusBatchControls(context);
         }
 
         let activeAccountBatchSelectionContext = null;
@@ -417,49 +436,15 @@
             return Number.isFinite(normalized) ? normalized : null;
         }
 
-        function getMainAccountBatchSelectionCheckboxes() {
-            return Array.from(document.querySelectorAll('#accountList .account-select-checkbox:checked'));
-        }
-
-        function buildAccountBatchSelectionFromCheckboxes(checkboxes, sourceAccounts = currentAccountListSource) {
-            const accountById = new Map();
-            (Array.isArray(sourceAccounts) ? sourceAccounts : []).forEach(account => {
-                const accountId = normalizeAccountBatchId(account?.id);
-                if (accountId !== null) {
-                    accountById.set(accountId, account);
-                }
-            });
-
-            return checkboxes
-                .map(checkbox => {
-                    const accountId = normalizeAccountBatchId(checkbox.value);
-                    if (accountId === null) {
-                        return null;
-                    }
-                    const sourceAccount = accountById.get(accountId) || {};
-                    return {
-                        ...sourceAccount,
-                        id: accountId,
-                        email: sourceAccount.email || checkbox.dataset.accountEmail || '',
-                        aliases: Array.isArray(sourceAccount.aliases) ? sourceAccount.aliases : [],
-                        account_type: sourceAccount.account_type || checkbox.dataset.accountType || 'outlook',
-                        provider: sourceAccount.provider || 'outlook',
-                        forward_enabled: typeof sourceAccount.forward_enabled === 'boolean'
-                            ? sourceAccount.forward_enabled
-                            : checkbox.dataset.forwardEnabled === 'true',
-                    };
-                })
-                .filter(Boolean);
-        }
-
         function getMainAccountBatchSelectionContext() {
-            const selectedCheckboxes = getMainAccountBatchSelectionCheckboxes();
-            const selectedAccounts = buildAccountBatchSelectionFromCheckboxes(selectedCheckboxes);
+            const selectedAccounts = accountListView.isTemp === !!isTempEmailGroup && accountListView.selectedIds.size
+                ? accountListView.rows.filter(account => accountListView.selectedIds.has(String(account.id)))
+                : [];
             const selectedIds = selectedAccounts.map(account => normalizeAccountBatchId(account.id)).filter(Number.isFinite);
             const context = {
                 source: 'main-account-list',
-                isTempContext: !!isTempEmailGroup,
-                selectedCheckboxes,
+                listVersion: accountListView.version,
+                isTempContext: accountListView.isTemp,
                 selectedAccounts,
                 selectedIds,
                 selectedEmails: selectedAccounts.map(account => account.email).filter(Boolean),
@@ -542,6 +527,16 @@
             return activeAccountBatchSelectionContext || getMainAccountBatchSelectionContext();
         }
 
+        function isCurrentAccountBatchSelection(context) {
+            if (context.source !== 'main-account-list') return true;
+            const current = context.listVersion === accountListView.version
+                && context.isTempContext === !!isTempEmailGroup
+                && context.selectedIds.length === accountListView.selectedIds.size
+                && context.selectedIds.every(id => accountListView.selectedIds.has(String(id)));
+            if (!current) showToast('账号选择已变化，请重新选择', 'warning');
+            return current;
+        }
+
         function getAccountBatchSelectedIds(context = getCurrentAccountBatchSelectionContext()) {
             return Array.from(new Set((context.selectedIds || [])
                 .map(normalizeAccountBatchId)
@@ -608,6 +603,7 @@
             if (!(await showConfirmModal(`确定要${actionLabel}所选 ${accountIds.length} 个账号吗？已处于目标状态的账号会自动跳过。${hint}`, {
                 title: `批量${actionLabel}账号`, confirmText: `确认${actionLabel}`, danger: targetStatus === 'inactive',
             }))) return;
+            if (!isCurrentAccountBatchSelection(context)) return;
 
             button.dataset.loading = 'true';
             button.disabled = true;
@@ -676,20 +672,19 @@
         }
 
         function toggleSelectAllAccounts() {
-            const checkboxes = Array.from(document.querySelectorAll('#accountList .account-select-checkbox'));
+            const checkboxes = getAccountSelectionCheckboxes();
             if (!checkboxes.length) return;
 
-            const shouldClear = checkboxes.every(cb => cb.checked);
+            const shouldClear = accountListView.selectedIds.size === accountListView.rows.length;
             checkboxes.forEach(cb => {
-                cb.checked = !shouldClear;
+                setAccountChecked(cb, !shouldClear);
             });
             updateBatchActionBar();
         }
 
         function clearAccountSelection() {
-            document.querySelectorAll('#accountList .account-select-checkbox').forEach(cb => {
-                cb.checked = false;
-            });
+            accountListView.selectedIds.clear();
+            getAccountSelectionCheckboxes().forEach(cb => { cb.checked = false; });
             accountSelectionAnchorId = null;
             updateBatchActionBar();
         }
@@ -781,6 +776,7 @@
             ))) {
                 return;
             }
+            if (!isCurrentAccountBatchSelection(context)) return;
 
             btn.disabled = true;
             btn.dataset.loading = 'true';
@@ -831,6 +827,7 @@
             if (!(await showConfirmModal(`确定要刷新所选 ${accountIds.length} 个邮箱的 Token 吗？`, { title: '批量刷新 Token', confirmText: '确认刷新', danger: false }))) {
                 return;
             }
+            if (!isCurrentAccountBatchSelection(context)) return;
 
             btn.disabled = true;
             btn.dataset.loading = 'true';
@@ -907,6 +904,7 @@
             if (!(await showConfirmModal(confirmMessage, { title: actionLabel, confirmText: '确认', danger: false }))) {
                 return;
             }
+            if (!isCurrentAccountBatchSelection(context)) return;
 
             btn.disabled = true;
             btn.dataset.loading = 'true';
@@ -964,6 +962,7 @@
             if (!(await showConfirmModal(`确定要删除所选 ${accountIds.length} 个${resourceLabel}吗？此操作不可恢复。`, { title: `批量删除${resourceLabel}`, confirmText: '确认删除' }))) {
                 return;
             }
+            if (!isCurrentAccountBatchSelection(context)) return;
 
             btn.disabled = true;
             btn.dataset.loading = 'true';
@@ -1046,6 +1045,7 @@
         // 确认批量打标
         async function confirmBatchTag() {
             const context = getPendingAccountBatchModalContext();
+            if (!isCurrentAccountBatchSelection(context)) return;
             const tagId = document.getElementById('batchTagSelect').value;
             if (!tagId) {
                 showToast('请选择标签', 'error');
@@ -1134,6 +1134,7 @@
             if (!(await showConfirmModal(confirmMessage, { title: '设置账号代理', confirmText: '确认', danger: false }))) {
                 return;
             }
+            if (!isCurrentAccountBatchSelection(context)) return;
 
             if (btn) {
                 btn.disabled = true;
@@ -1226,6 +1227,7 @@
         // 确认批量移动分组
         async function confirmBatchMoveGroup() {
             const context = getPendingAccountBatchModalContext();
+            if (!isCurrentAccountBatchSelection(context)) return;
             const groupId = document.getElementById('batchMoveGroupSelect').value;
             if (!groupId) {
                 showToast('请选择目标分组', 'error');

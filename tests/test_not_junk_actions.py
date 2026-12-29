@@ -120,7 +120,10 @@ class NotJunkActionTests(unittest.TestCase):
         self.assertIn('markCurrentEmailNotJunk', layout)
         self.assertIn('markCurrentEmailNotJunk', emails_js)
         self.assertIn('/api/emails/not-junk', emails_js)
-        self.assertIn('invalidateEmailListCache(currentAccount, \'junkemail\')', emails_js)
+        self.assertIn("invalidateEmailListCache(account, 'all')", emails_js)
+        core = pathlib.Path(ROOT_DIR, 'static/js/index/01-core.js').read_text(encoding='utf-8')
+        self.assertIn('cacheKeys.add(`${normalizedAccount}_junkemail`)', core)
+        self.assertIn('cacheKeys.add(`${normalizedAccount}_inbox`)', core)
 
     def test_share_page_renders_mobile_folder_tabs(self):
         account_id = self._insert_account()

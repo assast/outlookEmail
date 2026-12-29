@@ -40,6 +40,7 @@ function setForwardingLocation(tab, replace = true) {
 }
 
 async function showForwardingManagement(tab = 'policies', updateLocation = true) {
+    workspaceNavigation.pending = null;
     closeAllModals();
     if (typeof closeNavbarActionsMenu === 'function') closeNavbarActionsMenu();
     if (typeof closeMobilePanels === 'function') closeMobilePanels();
@@ -67,6 +68,7 @@ async function refreshForwardingManagement() {
 }
 
 function hideForwardingManagement(updateLocation = true) {
+    if (updateLocation) workspaceNavigation.pending = null;
     document.getElementById('forwardingManagementView').hidden = true;
     document.documentElement.classList.remove('forwarding-workspace-open');
     if (updateLocation) {
@@ -681,7 +683,7 @@ function omitLegacyForwardingFields(settings) {
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function bindForwardingWorkspace() {
     const console = document.getElementById('sourceForwardingConsole');
     if (!console) return;
     const sourcePicker = document.getElementById('forwardPolicySourcePicker');
@@ -716,10 +718,4 @@ document.addEventListener('DOMContentLoaded', () => {
         event.preventDefault(); tabs[next].focus(); showForwardingTab(tabs[next].dataset.forwardTab);
     });
     showForwardingTab('policies', false);
-    const restoreWorkspace = () => {
-        if (window.location.pathname === '/forwarding') showForwardingManagement(new URL(window.location.href).searchParams.get('forwarding_tab') || 'policies', false);
-        else hideForwardingManagement(false);
-    };
-    window.addEventListener('popstate', restoreWorkspace);
-    if (window.location.pathname === '/forwarding') restoreWorkspace();
-});
+}

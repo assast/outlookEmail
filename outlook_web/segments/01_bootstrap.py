@@ -39,7 +39,7 @@ from urllib.parse import quote, urlparse, unquote
 from zoneinfo import ZoneInfo
 from flask import Flask, render_template, request, jsonify, g, session, redirect, url_for, Response, make_response, has_app_context
 from flask.sessions import SecureCookieSessionInterface
-from functools import wraps
+from functools import lru_cache, wraps
 import requests
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
@@ -2764,6 +2764,28 @@ def get_app_timezone_info():
     return ZoneInfo(get_app_timezone())
 
 
+def get_inbox_preferences(settings=None) -> Dict[str, str]:
+    """首页仅下发收件界面使用的非敏感设置。"""
+    preferences = {
+        'app_timezone': DEFAULT_APP_TIMEZONE,
+        'show_account_created_at': 'true',
+        'show_account_sort_order': 'false',
+        'show_group_id': 'true',
+        'show_project_management': 'false',
+        'normal_mail_local_retention_enabled': 'false',
+    }
+    if settings is None:
+        placeholders = ','.join('?' * len(preferences))
+        rows = get_db().execute(
+            f'SELECT key, value FROM settings WHERE key IN ({placeholders})', tuple(preferences)
+        ).fetchall()
+        settings = {row['key']: row['value'] for row in rows}
+    for key in preferences:
+        preferences[key] = settings.get(key, preferences[key])
+    preferences['app_timezone'] = normalize_app_timezone_name(preferences['app_timezone'])
+    return preferences
+
+
 def get_all_settings() -> Dict[str, str]:
     """获取所有设置"""
     db = get_db()
@@ -2861,9 +2883,19 @@ def compute_skin_file_hash(path: Path) -> str:
 
 
 def compute_static_assets_hash(relative_paths) -> str:
-    digest = hashlib.sha256()
     static_root = Path(app.static_folder)
+    versions = []
     for relative_path in relative_paths:
+        stat = (static_root / relative_path).stat()
+        versions.append((relative_path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino))
+    return _hash_static_versions(static_root, tuple(versions))
+
+
+@lru_cache(maxsize=64)
+def _hash_static_versions(static_root, versions) -> str:
+    """文件版本未变时复用内容哈希，支持原地修改与原子替换。"""
+    digest = hashlib.sha256()
+    for relative_path, *_ in versions:
         digest.update(str(relative_path).encode('utf-8'))
         digest.update(b'\0')
         with (static_root / relative_path).open('rb') as file_obj:
@@ -2872,8 +2904,11 @@ def compute_static_assets_hash(relative_paths) -> str:
     return digest.hexdigest()[:16]
 
 
-def get_frontend_asset_hash() -> str:
-    return compute_static_assets_hash(INDEX_CSS_FILES + INDEX_JS_FILES)
+def get_index_script_urls() -> Dict[str, str]:
+    return {
+        filename: url_for('static', filename=filename, v=compute_static_assets_hash((filename,)))
+        for filename in INDEX_JS_FILES
+    }
 
 
 def get_dompurify_asset_hash() -> str:

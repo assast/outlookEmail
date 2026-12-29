@@ -8,7 +8,7 @@
     <link rel="icon" href="{{ url_for('favicon') }}" type="image/svg+xml">
     <!-- DOMPurify for XSS protection -->
     <script src="{{ url_for('static', filename='vendor/dompurify/purify.min.js', v=dompurify_asset_hash) }}"></script>
-    <link rel="stylesheet" href="{{ url_for('bundled_index_css', v=frontend_asset_hash) }}">
+    <link rel="stylesheet" href="{{ url_for('bundled_index_css', v=index_css_hash) }}">
     <link rel="stylesheet" id="activeSkinStylesheet" href="{{ url_for('active_skin_css', v=skin_asset_hash) }}">
 </head>
 
@@ -17,33 +17,37 @@
     {% include "partials/index/dialogs-primary.html" %}
     {% include "partials/index/dialogs-management.html" %}
     {% include "partials/index/dialogs-oauth.html" %}
-    {% include "partials/index/dialogs-icloud.html" %}
+    <template id="icloudPanel">{% include "partials/index/dialogs-icloud.html" %}</template>
 
     <!-- 消息提示 -->
     <div class="toast" id="toast"></div>
 
     <script>
         window.OUTLOOK_EMAIL_CONFIG = {
+            csrfToken: {{ (csrf_token() if csrf_token is defined else none) | tojson }},
+            preferences: {{ inbox_preferences | tojson }},
             mailFetchTimeoutSeconds: {{ mail_fetch_timeout_seconds | tojson }}
         };
     </script>
-    <script src="{{ url_for('static', filename='js/remote-content-policy.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/01-core.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/02-groups.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/03-temp-emails.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/04-accounts.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/05-emails.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/06-utils-oauth.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/07-settings.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/08-refresh.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/09-tags.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/10-batch-actions.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/11-email-shares.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/12-outlook-upload-accounts.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/13-projects.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/14-icloud.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/15-forwarding.js', v=frontend_asset_hash) }}"></script>
-    <script src="{{ url_for('static', filename='js/index/16-refresh-strategy.js', v=frontend_asset_hash) }}"></script>
+    <script src="{{ index_script_urls['js/remote-content-policy.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/01-core.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/02-groups.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/03-temp-emails.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/04-accounts.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/05-emails.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/06-utils-oauth.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/07-settings.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/08-refresh.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/09-tags.js'] }}"></script>
+    <script src="{{ index_script_urls['js/index/10-batch-actions.js'] }}"></script>
+    <template id="managementScripts">
+        <script data-module="shares" data-actions="showCreateEmailShareModal showEmailShareManagementModal" data-panel="sharesPanel" src="{{ index_script_urls['js/index/11-email-shares.js'] }}"></script>
+        <script data-module="uploads" data-actions="showOutlookUploadAccountsModal" data-panel="uploadsPanel" src="{{ index_script_urls['js/index/12-outlook-upload-accounts.js'] }}"></script>
+        <script data-module="projects" data-actions="showProjectManagementModal" data-panel="projectsPanel" src="{{ index_script_urls['js/index/13-projects.js'] }}"></script>
+        <script data-module="icloud" data-actions="showICloudManagement" data-panel="icloudPanel" data-bind="bindICloudPanel" src="{{ index_script_urls['js/index/14-icloud.js'] }}"></script>
+        <script data-module="forwarding" data-actions="showForwardingManagement openForwardingSource" data-bind="bindForwardingWorkspace" src="{{ index_script_urls['js/index/15-forwarding.js'] }}"></script>
+        <script data-module="strategy" data-actions="showRefreshStrategyManagement" src="{{ index_script_urls['js/index/16-refresh-strategy.js'] }}"></script>
+    </template>
 
     <!-- 全屏查看邮件模态框 -->
     <div id="fullscreenEmailModal" class="fullscreen-email-modal" onmousedown="closeFullscreenEmailOnBackdrop(event)">

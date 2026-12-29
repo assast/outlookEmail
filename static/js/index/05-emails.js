@@ -355,7 +355,54 @@
             return currentAccount === context.account && currentFolder === context.folder;
         }
 
+        let activeEmailDetail = null;
+
+        function invalidateEmailDetail() {
+            activeEmailDetail?.controller.abort();
+            activeEmailDetail = null;
+            currentEmailId = null;
+            currentEmailDetail = null;
+        }
+
+        function setDetailActionsDisabled(disabled) {
+            document.querySelectorAll(
+                '#emailDetailToolbar button:not(.back-btn):not(.toggle-list-btn), #emailDetailToolbar input'
+            ).forEach(control => { control.disabled = disabled; });
+        }
+
+        function beginEmailDetail(message, index) {
+            invalidateEmailDetail();
+            currentEmailId = message.id;
+            activeEmailDetail = {
+                account: currentAccount, folder: currentFolder,
+                key: getEmailMessageStableKey(message),
+                controller: new AbortController()
+            };
+            document.querySelectorAll('.email-item').forEach((item, i) => {
+                item.classList.toggle('active', i === index);
+            });
+            const trustCheckbox = document.getElementById('trustEmailCheckbox');
+            trustCheckbox.checked = false;
+            isTrustedMode = false;
+            updateTrustToggleState(trustCheckbox);
+            syncRemoteImageToggle();
+            resetRemoteImagesAllowance();
+            setDetailActionsDisabled(true);
+            document.getElementById('emailDetailToolbar').style.display = 'flex';
+            const deleteBtn = document.querySelector('#emailDetailToolbar .batch-btn.danger');
+            if (deleteBtn) deleteBtn.style.display = isTempEmailGroup ? 'none' : '';
+            showMobileEmailDetail();
+            return activeEmailDetail;
+        }
+
+        function isCurrentEmailDetail(context) {
+            return context === activeEmailDetail && isCurrentMailboxContext(context);
+        }
+
         function beginMailboxListContextChange() {
+            invalidateEmailDetail();
+            isLoadingMore = false;
+            setEmailListLoadingState(false);
             emailListRequestSeq += 1;
             currentEmails = [];
             currentSkip = 0;
@@ -411,7 +458,7 @@
                 return '';
             }
 
-            const folder = String(emailItem?.folder || fallbackFolder || '').trim().toLowerCase();
+            const folder = String(emailItem?.folder || (fallbackFolder === 'all' ? 'inbox' : fallbackFolder) || '').trim().toLowerCase();
             const idMode = String(emailItem?.id_mode || emailItem?.idMode || '').trim().toLowerCase();
             return `${folder}::${idMode}::${id}`;
         }
@@ -811,11 +858,12 @@
         }
 
         // 加载邮件列表
-        async function loadEmails(email, forceRefresh = false) {
+        async function loadEmails(email, forceRefresh = false, { remoteOnly = false } = {}) {
             const container = document.getElementById('emailList');
             if (currentAccount !== email) {
                 return;
             }
+            isLoadingMore = false;
             const context = {
                 account: email,
                 folder: currentFolder,
@@ -844,7 +892,7 @@
             let startedBackgroundSync = false;
 
             try {
-                if (isNormalMailboxListRequest() && await tryRenderLocalRetainedEmails(email, cacheKey, context)) {
+                if (!remoteOnly && isNormalMailboxListRequest() && await tryRenderLocalRetainedEmails(email, cacheKey, context)) {
                     if (!isCurrentMailboxContext(context)) {
                         return;
                     }
@@ -1196,7 +1244,7 @@
             `;
         }
 
-        function renderEmailList(emails) {
+        function renderEmailList(emails, appendFrom = 0) {
             const container = document.getElementById('emailList');
 
             if (emails.length === 0) {
@@ -1212,7 +1260,7 @@
                 });
                 // Reset selection
                 selectedEmailIds.clear();
-                currentEmailId = null;
+                invalidateEmailDetail();
                 updateEmailBatchActionBar();
                 return;
             }
@@ -1222,18 +1270,21 @@
                 ? renderCloudflareGlobalFilterBar()
                 : '';
 
-            container.innerHTML = listPrefix + emails.map((email, index) => {
-                const isChecked = selectedEmailIds.has(email.id);
-                const isActive = currentEmailId === email.id;
+            const rows = appendFrom ? emails.slice(appendFrom) : emails;
+            const markup = rows.map((email, offset) => {
+                const index = appendFrom + offset;
+                const key = getEmailMessageStableKey(email);
+                const isChecked = selectedEmailIds.has(key);
+                const isActive = activeEmailDetail?.key === key;
                 const recipientDisplayLabel = getRecipientDisplayLabel(email);
                 const sourceLabel = getEmailSourceLabel(email);
                 const hasAttachments = Boolean(email.has_attachments);
-                const isNewlySynced = highlightedNewEmailKeys.has(getEmailMessageStableKey(email));
+                const isNewlySynced = highlightedNewEmailKeys.has(key);
                 return `
                 <div class="email-item ${email.is_read === false ? 'unread' : ''} ${isActive ? 'active' : ''} ${isNewlySynced ? 'newly-synced' : ''}"
                      data-email-id="${escapeHtml(String(email.id || ''))}"
                      data-email-index="${index}">
-                    <div class="email-checkbox-wrapper" data-email-id="${escapeHtml(String(email.id || ''))}">
+                    <div class="email-checkbox-wrapper" data-email-id="${escapeHtml(key)}">
                         <input type="checkbox" class="email-checkbox" ${isChecked ? 'checked' : ''} style="pointer-events: none;">
                     </div>
                     <div class="email-body">
@@ -1254,6 +1305,8 @@
                     </div>
                 </div>
             `}).join('');
+            if (appendFrom) container.insertAdjacentHTML('beforeend', markup);
+            else container.innerHTML = listPrefix + markup;
 
             updateEmailBatchActionBar();
         }
@@ -1292,48 +1345,76 @@
         }
 
         function getSelectedEmailItems() {
-            const selectedIds = new Set(Array.from(selectedEmailIds).map(id => String(id)));
-            if (!selectedIds.size) {
-                return [];
-            }
-
-            return currentEmails.filter(email => selectedIds.has(String(email.id)));
+            if (!selectedEmailIds.size) return [];
+            return currentEmails.filter(email => selectedEmailIds.has(getEmailMessageStableKey(email)));
         }
 
-        function applyEmailReadState(updatedIds, isRead = true) {
-            const normalizedIds = new Set((updatedIds || []).map(id => String(id)).filter(Boolean));
-            if (!normalizedIds.size) {
-                return;
+        function successfulEmailKeys(items, ids, result, account) {
+            const receipts = result.successful_items;
+            const complete = result.success && !result.failed_count;
+            if (Array.isArray(receipts) && !(result.success_count > receipts.length)) {
+                const keys = new Set(receipts.map(item => getEmailMessageStableKey(item)));
+                // 历史列表可能缺少 id_mode，完整成功时也同步这些原始行。
+                if (complete && receipts.length === items.length) {
+                    items.forEach(item => keys.add(getEmailMessageStableKey(item)));
+                }
+                return keys;
             }
 
-            const applyToEmailList = (emails) => {
-                if (!Array.isArray(emails)) {
-                    return;
-                }
-
-                emails.forEach(email => {
-                    if (normalizedIds.has(String(email.id))) {
-                        email.is_read = isRead;
+            const succeeded = new Set(Array.from(ids, String));
+            const keys = new Set();
+            const seen = new Set();
+            for (const item of items) {
+                const id = String(item.id);
+                if (!succeeded.has(id)) continue;
+                if (!complete && seen.has(id)) {
+                    // 旧接口只给出 ID，部分成功时不能猜测是哪一个文件夹。
+                    const folders = new Set(items.map(row => row.folder));
+                    folders.forEach(folder => invalidateEmailListCache(account, folder));
+                    if (currentAccount === account && !isTempEmailGroup
+                        && (currentFolder === 'all' || folders.has(currentFolder))) {
+                        void loadEmails(account, true, { remoteOnly: true });
                     }
-                });
-            };
-
-            applyToEmailList(currentEmails);
-
-            const cachePrefix = `${currentAccount || ''}_`;
-            Object.entries(emailListCache).forEach(([cacheKey, cacheValue]) => {
-                if (!cacheKey.startsWith(cachePrefix)) {
-                    return;
+                    return new Set();
                 }
-                applyToEmailList(cacheValue?.emails);
-            });
-
-            if (currentEmailDetail && normalizedIds.has(String(currentEmailDetail.id))) {
-                currentEmailDetail.is_read = isRead;
+                seen.add(id);
+                keys.add(getEmailMessageStableKey(item));
             }
+            return keys;
+        }
+
+        function forEachMailboxCache(account, visit) {
+            for (const [key, cache] of Object.entries(emailListCache)) {
+                const separator = key.lastIndexOf('_');
+                if (key.slice(0, separator) === account && Array.isArray(cache?.emails)) {
+                    visit(cache, key.slice(separator + 1));
+                }
+            }
+        }
+
+        function applyEmailReadState(account, keys) {
+            function markRead(email, folder) {
+                if (keys.has(getEmailMessageStableKey(email, folder))) email.is_read = true;
+            }
+            forEachMailboxCache(account, (cache, folder) => {
+                cache.emails.forEach(email => markRead(email, folder));
+            });
+            if (currentAccount !== account) return;
+            currentEmails.forEach(email => markRead(email, currentFolder));
+            if (currentEmailDetail) markRead(currentEmailDetail, currentFolder);
+            document.querySelectorAll('#emailList .email-item.unread').forEach(row => {
+                const email = currentEmails[Number(row.dataset.emailIndex)];
+                if (email?.is_read) {
+                    row.classList.remove('unread');
+                    row.querySelector('.email-unread-dot')?.remove();
+                }
+            });
+            updateEmailBatchActionBar();
         }
 
         async function requestMarkEmailsAsRead(items, { silent = false } = {}) {
+            const account = currentAccount;
+            const pendingKey = item => JSON.stringify([account, getEmailMessageStableKey(item)]);
             const normalizedItems = (items || [])
                 .map(item => {
                     if (!item?.id) {
@@ -1346,7 +1427,7 @@
                     };
                 })
                 .filter(Boolean)
-                .filter(item => !pendingReadEmailIds.has(item.id));
+                .filter(item => !pendingReadEmailIds.has(pendingKey(item)));
 
             if (!normalizedItems.length) {
                 return {
@@ -1358,7 +1439,7 @@
                 };
             }
 
-            normalizedItems.forEach(item => pendingReadEmailIds.add(item.id));
+            normalizedItems.forEach(item => pendingReadEmailIds.add(pendingKey(item)));
 
             try {
                 const response = await fetch('/api/emails/mark-read', {
@@ -1375,8 +1456,7 @@
                 const updatedIds = Array.isArray(result.updated_ids) ? result.updated_ids : [];
 
                 if (updatedIds.length > 0) {
-                    applyEmailReadState(updatedIds, true);
-                    renderEmailList(currentEmails);
+                    applyEmailReadState(account, successfulEmailKeys(normalizedItems, updatedIds, result, account));
                 }
 
                 if (!silent) {
@@ -1406,21 +1486,20 @@
                     errors: [error]
                 };
             } finally {
-                normalizedItems.forEach(item => pendingReadEmailIds.delete(item.id));
+                normalizedItems.forEach(item => pendingReadEmailIds.delete(pendingKey(item)));
             }
         }
 
-        function toggleEmailSelection(emailId) {
-            if (selectedEmailIds.has(emailId)) {
-                selectedEmailIds.delete(emailId);
-            } else {
-                selectedEmailIds.add(emailId);
-            }
+        function syncEmailCheckboxes() {
+            document.querySelectorAll('#emailList .email-checkbox-wrapper').forEach(wrapper => {
+                wrapper.querySelector('input').checked = selectedEmailIds.has(wrapper.dataset.emailId);
+            });
+            updateEmailBatchActionBar();
+        }
 
-            // Re-render to update checkbox UI (or efficiently update DOM)
-            // For simplicity, we just find the checkbox and update it
-            // implementation below is cheap
-            renderEmailList(currentEmails);
+        function toggleEmailSelection(key) {
+            if (!selectedEmailIds.delete(key)) selectedEmailIds.add(key);
+            syncEmailCheckboxes();
         }
 
         function updateEmailBatchActionBar() {
@@ -1479,15 +1558,15 @@
             if (shouldClear) {
                 selectedEmailIds.clear();
             } else {
-                currentEmails.forEach(email => selectedEmailIds.add(email.id));
+                currentEmails.forEach(email => selectedEmailIds.add(getEmailMessageStableKey(email)));
             }
-            renderEmailList(currentEmails);
+            syncEmailCheckboxes();
         }
 
         function clearEmailSelection() {
             if (selectedEmailIds.size === 0) return;
             selectedEmailIds.clear();
-            renderEmailList(currentEmails);
+            syncEmailCheckboxes();
         }
 
         async function markSelectedEmailsAsRead() {
@@ -1550,12 +1629,14 @@
         }
 
         async function confirmBatchDeleteEmails() {
-            if (selectedEmailIds.size === 0) return;
-
-            if (!(await showConfirmModal(`确定要永久删除选中的 ${selectedEmailIds.size} 封邮件吗？此操作不可恢复！`, { title: '批量删除邮件', confirmText: '确认删除' }))) {
+            const account = currentAccount;
+            const keys = new Set(selectedEmailIds);
+            if (!keys.size || isTempEmailGroup) return;
+            if (!(await showConfirmModal(`确定要永久删除 ${account} 选中的 ${keys.size} 封邮件吗？此操作不可恢复！`, { title: '批量删除邮件', confirmText: '确认删除' }))) {
                 return;
             }
-
+            if (currentAccount !== account || selectedEmailIds.size !== keys.size
+                || [...keys].some(key => !selectedEmailIds.has(key))) return;
             await deleteEmails(getSelectedEmailItems());
         }
 
@@ -1563,33 +1644,44 @@
             if (isTempEmailGroup) return;
             if (!currentEmailDetail || !currentEmailDetail.id) return;
 
-            if (!(await showConfirmModal('确定要永久删除这封邮件吗？此操作不可恢复！', { title: '删除邮件', confirmText: '确认删除' }))) {
+            const target = currentEmailDetail;
+            const context = activeEmailDetail;
+            if (!(await showConfirmModal(`确定要永久删除 ${currentAccount} 中的「${target.subject || '无主题'}」吗？此操作不可恢复！`, { title: '删除邮件', confirmText: '确认删除' }))) {
                 return;
             }
 
+            if (target !== currentEmailDetail || !isCurrentEmailDetail(context)) return;
             await deleteEmails([currentEmailDetail]);
         }
 
-        function removeDeletedEmailsFromCachedLists(deletedIds, account = currentAccount) {
-            const normalizedIds = new Set(Array.from(deletedIds || []).map(id => String(id)));
-            if (!normalizedIds.size) {
-                return;
-            }
-
-            const cachePrefix = `${account || ''}_`;
-            Object.entries(emailListCache).forEach(([cacheKey, cacheValue]) => {
-                if (!cacheKey.startsWith(cachePrefix) || !Array.isArray(cacheValue?.emails)) {
-                    return;
-                }
-                cacheValue.emails = cacheValue.emails.filter(email => !normalizedIds.has(String(email.id)));
-                cacheValue.skip = cacheValue.emails.length;
-                if (typeof cacheValue.local_retention_count === 'number') {
-                    cacheValue.local_retention_count = Math.max(0, cacheValue.local_retention_count - normalizedIds.size);
+        function removeMailboxRows(account, keys, emptyMessage) {
+            forEachMailboxCache(account, (cache, folder) => {
+                const originalCount = cache.emails.length;
+                cache.emails = cache.emails.filter(email => !keys.has(getEmailMessageStableKey(email, folder)));
+                const removed = originalCount - cache.emails.length;
+                if (!removed) return;
+                cache.skip = cache.emails.length;
+                if (typeof cache.local_retention_count === 'number') {
+                    cache.local_retention_count = Math.max(0, cache.local_retention_count - removed);
                 }
             });
+            if (currentAccount !== account) return;
+            const remaining = currentEmails.filter(email => !keys.has(getEmailMessageStableKey(email)));
+            if (remaining.length === currentEmails.length) return;
+            currentSkip = Math.max(0, currentSkip - (currentEmails.length - remaining.length));
+            currentEmails = remaining;
+            keys.forEach(key => selectedEmailIds.delete(key));
+            if (activeEmailDetail && keys.has(activeEmailDetail.key)) {
+                invalidateEmailDetail();
+                document.getElementById('emailDetail').innerHTML = renderEmptyStateMarkup('📄', emptyMessage);
+                document.getElementById('emailDetailToolbar').style.display = 'none';
+            }
+            document.getElementById('emailCount').textContent = `(${currentEmails.length})`;
+            renderEmailList(currentEmails);
         }
 
         async function deleteEmails(sourceItems) {
+            const account = currentAccount;
             const items = buildEmailDeleteItems(sourceItems);
             if (!items.length) {
                 return;
@@ -1622,30 +1714,10 @@
                     if (result.success && result.failed_count === 0) {
                         showToast(`成功删除 ${result.success_count || deletedIds.size} 封邮件`);
                     } else if (deletedIds.size > 0) {
-                        showToast(`已删除 ${deletedIds.size} 封，失败 ${result.failed_count || 0} 封`, 'warning');
+                        showToast(`已删除 ${result.success_count || deletedIds.size} 封，失败 ${result.failed_count || 0} 封`, 'warning');
                     }
 
-                    currentEmails = currentEmails.filter(e => !deletedIds.has(String(e.id)));
-                    removeDeletedEmailsFromCachedLists(deletedIds);
-                    selectedEmailIds.clear();
-                    if (currentEmailId && deletedIds.has(String(currentEmailId))) {
-                        currentEmailId = null;
-                    }
-
-                    renderEmailList(currentEmails);
-
-                    // If current viewed email was deleted, clear view
-                    if (currentEmailDetail && deletedIds.has(String(currentEmailDetail.id))) {
-                        currentEmailId = null;
-                        currentEmailDetail = null;
-                        document.getElementById('emailDetail').innerHTML = `
-                            <div class="empty-state">
-                                <div class="empty-state-icon">🗑️</div>
-                                <div class="empty-state-text">邮件已删除</div>
-                            </div>
-                        `;
-                        document.getElementById('emailDetailToolbar').style.display = 'none';
-                    }
+                    removeMailboxRows(account, successfulEmailKeys(items, deletedIds, result, account), '邮件已删除');
 
                     // If errors
                     if (result.failed_count > 0) {
@@ -1665,33 +1737,12 @@
 
         // 选择邮件
         async function selectEmail(messageId, index) {
-            currentEmailId = messageId;
-            const selectedEmail = currentEmails.find(email => email.id === messageId);
+            const selectedEmail = currentEmails[index];
+            if (!selectedEmail || String(selectedEmail.id) !== String(messageId)) return;
             const requestFolder = currentFolder === 'all'
-                ? (selectedEmail?.folder || 'inbox')
+                ? (selectedEmail.folder || 'inbox')
                 : currentFolder;
-            // 更新 UI
-            document.querySelectorAll('.email-item').forEach((item, i) => {
-                item.classList.toggle('active', i === index);
-            });
-
-            // 这里不重置 currentEmailDetail，等到 fetch 成功后再设置
-
-            // 重置信任模式
-            const trustCheckbox = document.getElementById('trustEmailCheckbox');
-            trustCheckbox.checked = false;
-            isTrustedMode = false;
-            updateTrustToggleState(trustCheckbox);
-            syncRemoteImageToggle();
-            resetRemoteImagesAllowance();
-
-            // 显示工具栏
-            document.getElementById('emailDetailToolbar').style.display = 'flex';
-            const deleteBtn = document.querySelector('#emailDetailToolbar .batch-btn.danger');
-            if (deleteBtn) deleteBtn.style.display = '';
-            showMobileEmailDetail();
-
-            // 加载邮件详情
+            const context = beginEmailDetail(selectedEmail, index);
             const container = document.getElementById('emailDetail');
             container.innerHTML = '<div class="loading"><div class="loading-spinner"></div></div>';
 
@@ -1699,19 +1750,23 @@
                 const response = await fetchWithTimeout(
                     buildEmailDetailRequestUrl(messageId, requestFolder, selectedEmail),
                     {
+                        signal: context.controller.signal,
                         timeoutMs: EMAIL_DETAIL_REQUEST_TIMEOUT_MS,
                         timeoutMessage: '加载邮件详情超时，请稍后重试'
                     }
                 );
                 const data = await response.json();
+                if (!isCurrentEmailDetail(context)) return;
 
                 if (data.success) {
                     currentEmailDetail = {
                         ...data.email,
+                        id: data.email?.id || messageId,
                         folder: requestFolder,
                         id_mode: data.email?.id_mode || selectedEmail?.id_mode || ''
                     };
                     renderEmailDetail(currentEmailDetail);
+                    setDetailActionsDisabled(false);
                     if (selectedEmail?.is_read === false) {
                         void requestMarkEmailsAsRead([{
                             id: messageId,
@@ -1749,6 +1804,7 @@
                     }
                 }
             } catch (error) {
+                if (!isCurrentEmailDetail(context)) return;
                 const errorMessage = isTimeoutAbortError(error)
                     ? '加载邮件详情超时，请重试'
                     : '网络错误，请重试';
@@ -1906,8 +1962,8 @@
 
         async function markCurrentEmailNotJunk() {
             if (!currentAccount || !currentEmailId) return;
-            const email = currentEmails.find(item => String(item.id) === String(currentEmailId))
-                || (currentEmailDetail && String(currentEmailDetail.id) === String(currentEmailId) ? currentEmailDetail : null);
+            const account = currentAccount;
+            const email = currentEmailDetail;
             if (!email) return;
             const folder = String(email.folder || currentFolder || 'junkemail').toLowerCase();
             if (folder !== 'junkemail') {
@@ -1939,21 +1995,8 @@
                 );
                 if (result.success || movedIds.size > 0) {
                     showToast(movedIds.size > 1 ? `已移回收件箱（${movedIds.size} 封）` : '已移回收件箱');
-                    currentEmails = currentEmails.filter(item => !movedIds.has(String(item.id)));
-                    removeDeletedEmailsFromCachedLists(movedIds);
-                    selectedEmailIds.clear();
-                    renderEmailList(currentEmails);
-                    currentEmailId = null;
-                    currentEmailDetail = null;
-                    document.getElementById('emailDetail').innerHTML = `
-                        <div class="empty-state">
-                            <div class="empty-state-icon">📥</div>
-                            <div class="empty-state-text">邮件已移回收件箱</div>
-                        </div>
-                    `;
-                    document.getElementById('emailDetailToolbar').style.display = 'none';
-                    invalidateEmailListCache(currentAccount, 'junkemail');
-                    invalidateEmailListCache(currentAccount, 'all');
+                    removeMailboxRows(account, successfulEmailKeys([email], movedIds, result, account), '邮件已移回收件箱');
+                    invalidateEmailListCache(account, 'all');
                 } else {
                     const errorMessage = result.error && result.error.message
                         ? result.error.message
@@ -2209,6 +2252,7 @@
             const warning = document.getElementById('rawEmailWarning');
             if (!modal || !content) return;
 
+            const target = currentEmailDetail;
             currentRawEmailSource = '';
             currentRawEmailFilename = `${currentEmailDetail.id || 'message'}.eml`;
             title.textContent = currentEmailDetail.subject ? `原始邮件：${currentEmailDetail.subject}` : '原始邮件';
@@ -2228,6 +2272,7 @@
                     }
                 );
                 const data = await response.json();
+                if (currentEmailDetail !== target) return;
                 if (!data.success) {
                     handleApiError(data, '加载原始邮件失败');
                     content.textContent = data.error && data.error.message ? data.error.message : (data.error || '加载原始邮件失败');
@@ -2240,6 +2285,7 @@
                 }
                 content.textContent = currentRawEmailSource || '原始邮件为空';
             } catch (error) {
+                if (currentEmailDetail !== target) return;
                 const errorMessage = isTimeoutAbortError(error)
                     ? '加载原始邮件超时，请重试'
                     : '网络错误，请重试';
@@ -2341,6 +2387,11 @@
         }
         // 显示邮件列表（移动端）
         function showEmailList({ scheduleLoadCheck = true } = {}) {
+            if (activeEmailDetail && isMobileLayout()) {
+                invalidateEmailDetail();
+                document.getElementById('emailDetailToolbar').style.display = 'none';
+                document.getElementById('emailDetail').innerHTML = renderEmptyStateMarkup('📄', '选择一封邮件查看详情');
+            }
             document.getElementById('emailListPanel').classList.remove('hidden');
             isListVisible = true;
             document.getElementById('toggleListText').textContent = '隐藏列表';

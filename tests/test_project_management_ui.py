@@ -189,7 +189,7 @@ class ProjectManagementFrontendStructureTests(unittest.TestCase):
         index_html = self._read('templates', 'index.html')
         bootstrap_py = self._read('outlook_web', 'segments', '01_bootstrap.py')
 
-        self.assertIn("filename='js/index/13-projects.js'", index_html)
+        self.assertIn("index_script_urls['js/index/13-projects.js']", index_html)
         self.assertIn("'js/index/13-projects.js',", bootstrap_py)
 
     def test_visibility_chain_wired_in_core_js(self):
@@ -199,8 +199,10 @@ class ProjectManagementFrontendStructureTests(unittest.TestCase):
         self.assertIn('function setShowProjectManagement(enabled)', core_js)
         self.assertIn('function shouldShowProjectManagement()', core_js)
         self.assertIn('applyProjectManagementVisibility();', core_js)
+        self.assertIn('function applyProjectManagementVisibility()', core_js)
+        self.assertIn("typeof shouldShowProjectManagement === 'function'", core_js)
         self.assertIn(
-            "setShowProjectManagement(String(data?.settings?.show_project_management) === 'true');",
+            "setShowProjectManagement(String(settings.show_project_management) === 'true');",
             core_js,
         )
 
@@ -222,8 +224,6 @@ class ProjectManagementFrontendStructureTests(unittest.TestCase):
         projects_js = self._read('static', 'js', 'index', '13-projects.js')
 
         self.assertIn('const pmState =', projects_js)
-        self.assertIn('function applyProjectManagementVisibility()', projects_js)
-        self.assertIn("typeof shouldShowProjectManagement === 'function'", projects_js)
         self.assertIn('escapeHtml(key)', projects_js)
         self.assertIn('data-key="${escapeHtml(key)}"', projects_js)
         self.assertIn('encodeURIComponent(projectKey)', projects_js)

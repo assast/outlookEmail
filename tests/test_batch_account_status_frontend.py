@@ -49,6 +49,8 @@ for (const file of ['08-refresh.js', '10-batch-actions.js']) {
     vm.runInContext(fs.readFileSync('static/js/index/' + file, 'utf8'), sandbox);
 }
 vm.runInContext(`
+    accountListView.rows = currentAccountListSource;
+    getAccountSelectionCheckboxes().forEach(checkbox => setAccountChecked(checkbox, true));
     clearAccountSelection = () => events.push(['clearMain']);
     updateBatchActionBar = () => {
         events.push(['mainControls']);
