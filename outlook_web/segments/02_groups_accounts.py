@@ -64,8 +64,28 @@ def load_groups() -> List[Dict]:
             id
     ''')
     groups = [dict(row) for row in cursor.fetchall()]
+    direct = {row['group_id']: row['count'] for row in db.execute(
+        'SELECT group_id, COUNT(*) AS count FROM accounts GROUP BY group_id'
+    ).fetchall()}
+    totals = direct.copy()
+    # 分组按层级排列，逆序时子组总数已经就绪。
+    for group in reversed(groups):
+        parent = group['parent_id']
+        if parent is not None:
+            totals[parent] = totals.get(parent, 0) + totals.get(group['id'], 0)
+
+    positions = {}
     for group in groups:
-        group['descendant_account_count'] = get_group_account_count(group['id'], recursive=True)
+        group_id = group['id']
+        group['account_count'] = direct.get(group_id, 0)
+        group['descendant_account_count'] = totals.get(group_id, 0)
+        group['sort_position'] = None
+        if group['name'] == TEMP_GROUP_NAME:
+            group['account_count'] = group['descendant_account_count'] = get_temp_email_count()
+        elif not is_default_group_row(group) and not group['is_system']:
+            parent = group['parent_id']
+            positions[parent] = positions.get(parent, 0) + 1
+            group['sort_position'] = positions[parent]
     return groups
 
 
@@ -101,23 +121,28 @@ def get_child_groups(parent_id: Optional[int], db=None) -> List[Dict]:
 def get_descendant_group_ids(group_id: int, db=None) -> List[int]:
     """返回分组自身及所有后代分组 ID，顺序为深度优先。"""
     database = db or get_db()
-    root = database.execute('SELECT id FROM groups WHERE id = ?', (group_id,)).fetchone()
-    if not root:
+    rows = database.execute('''
+        WITH RECURSIVE subtree AS (
+            SELECT id, parent_id, sort_order FROM groups WHERE id = ?
+            UNION
+            SELECT g.id, g.parent_id, g.sort_order
+            FROM groups g JOIN subtree s ON g.parent_id = s.id
+        )
+        SELECT id, parent_id FROM subtree ORDER BY sort_order, id
+    ''', (group_id,)).fetchall()
+    if not rows:
         return []
 
-    descendant_ids: List[int] = []
+    children = {}
+    for row in rows:
+        children.setdefault(row['parent_id'], []).append(row['id'])
 
-    def visit(current_group_id: int) -> None:
-        descendant_ids.append(current_group_id)
-        child_rows = database.execute('''
-            SELECT id FROM groups
-            WHERE parent_id = ?
-            ORDER BY sort_order, id
-        ''', (current_group_id,)).fetchall()
-        for child_row in child_rows:
-            visit(int(child_row['id']))
-
-    visit(int(group_id))
+    descendant_ids = []
+    pending = [int(group_id)]
+    while pending:
+        current = pending.pop()
+        descendant_ids.append(current)
+        pending.extend(reversed(children.get(current, ())))
     return descendant_ids
 
 
@@ -616,12 +641,14 @@ def normalize_account_search_terms(query: Any) -> List[str]:
 def build_account_where_clause(group_id: int = None, query: str = '',
                                tag_ids: Any = None, include_untagged: bool = False,
                                include_descendants: bool = True,
-                               exclude_tag_ids: Any = None) -> tuple[str, List[Any]]:
+                               exclude_tag_ids: Any = None,
+                               group_ids: Optional[List[int]] = None) -> tuple[str, List[Any]]:
     clauses = []
     params: List[Any] = []
 
     if group_id and include_descendants:
-        group_ids = get_descendant_group_ids(group_id)
+        if group_ids is None:
+            group_ids = get_descendant_group_ids(group_id)
         if group_ids:
             placeholders = ','.join('?' * len(group_ids))
             clauses.append(f'a.group_id IN ({placeholders})')
@@ -721,11 +748,24 @@ def serialize_account_rows(rows: List[sqlite3.Row], db=None) -> List[Dict]:
     return accounts
 
 
+# 列表只判断是否已授权，完整凭据只在收信、授权和导出等路径读取。
+ACCOUNT_SUMMARY_COLUMNS = """
+    a.id, a.email, a.group_id, a.sort_order, a.manual_sort_order, a.remark, a.status,
+    a.account_type, a.provider, a.authorization_type, a.graph_token_scope, a.client_id,
+    a.imap_host, a.imap_port, a.forward_enabled, a.proxy_url, a.fallback_proxy_url_1,
+    a.fallback_proxy_url_2, a.last_refresh_at, a.last_refresh_success_at,
+    a.refresh_token_updated_at, a.refresh_token_expires_at, a.last_refresh_status,
+    a.last_refresh_error, a.last_refresh_token_rotated, a.created_at, a.updated_at,
+    CASE WHEN TRIM(COALESCE(a.refresh_token, '')) <> '' THEN 1 ELSE 0 END AS has_refresh_token
+"""
+
+
 def load_accounts(group_id: int = None, limit: Any = None, offset: Any = 0,
                   sort_by: Any = 'created_at', sort_order: Any = 'desc',
                   tag_ids: Any = None, include_untagged: bool = False,
                   include_descendants: bool = True,
-                  exclude_tag_ids: Any = None) -> List[Dict]:
+                  exclude_tag_ids: Any = None, summary_only: bool = False,
+                  group_ids: Optional[List[int]] = None) -> List[Dict]:
     """从数据库加载邮箱账号"""
     db = get_db()
     normalized_limit, normalized_offset = normalize_account_pagination(limit, offset)
@@ -734,6 +774,7 @@ def load_accounts(group_id: int = None, limit: Any = None, offset: Any = 0,
         tag_ids=tag_ids,
         include_untagged=include_untagged,
         include_descendants=include_descendants,
+        group_ids=group_ids,
         exclude_tag_ids=exclude_tag_ids,
     )
     order_clause = build_account_order_clause(sort_by, sort_order)
@@ -743,7 +784,7 @@ def load_accounts(group_id: int = None, limit: Any = None, offset: Any = 0,
         params.extend([normalized_limit, normalized_offset])
 
     cursor = db.execute(f'''
-        SELECT a.*, g.name as group_name, g.color as group_color
+        SELECT {ACCOUNT_SUMMARY_COLUMNS if summary_only else 'a.*'}, g.name as group_name, g.color as group_color
         FROM accounts a
         LEFT JOIN groups g ON a.group_id = g.id
         {where_clause}
@@ -757,7 +798,8 @@ def load_accounts(group_id: int = None, limit: Any = None, offset: Any = 0,
 def count_accounts(group_id: int = None, query: str = '',
                    tag_ids: Any = None, include_untagged: bool = False,
                    include_descendants: bool = True,
-                   exclude_tag_ids: Any = None) -> int:
+                   exclude_tag_ids: Any = None,
+                   group_ids: Optional[List[int]] = None) -> int:
     db = get_db()
     normalized_query = str(query or '').strip()
     joins = '''
@@ -775,6 +817,7 @@ def count_accounts(group_id: int = None, query: str = '',
         tag_ids=tag_ids,
         include_untagged=include_untagged,
         include_descendants=include_descendants,
+        group_ids=group_ids,
         exclude_tag_ids=exclude_tag_ids,
     )
     count_expr = 'COUNT(DISTINCT a.id)' if normalized_query else 'COUNT(*)'
@@ -791,7 +834,8 @@ def search_account_records(query: str, limit: Any = None, offset: Any = 0,
                            sort_by: Any = 'created_at', sort_order: Any = 'desc',
                            tag_ids: Any = None, include_untagged: bool = False,
                            group_id: int = None, include_descendants: bool = True,
-                           exclude_tag_ids: Any = None) -> List[Dict]:
+                           exclude_tag_ids: Any = None, summary_only: bool = False,
+                           group_ids: Optional[List[int]] = None) -> List[Dict]:
     db = get_db()
     normalized_limit, normalized_offset = normalize_account_pagination(limit, offset)
     where_clause, params = build_account_where_clause(
@@ -800,6 +844,7 @@ def search_account_records(query: str, limit: Any = None, offset: Any = 0,
         tag_ids=tag_ids,
         include_untagged=include_untagged,
         include_descendants=include_descendants,
+        group_ids=group_ids,
         exclude_tag_ids=exclude_tag_ids,
     )
     order_clause = build_account_order_clause(sort_by, sort_order)
@@ -810,7 +855,7 @@ def search_account_records(query: str, limit: Any = None, offset: Any = 0,
 
     rows = db.execute(f'''
         SELECT a.* FROM (
-            SELECT DISTINCT a.*, g.name as group_name, g.color as group_color
+            SELECT DISTINCT {ACCOUNT_SUMMARY_COLUMNS if summary_only else 'a.*'}, g.name as group_name, g.color as group_color
             FROM accounts a
             LEFT JOIN groups g ON a.group_id = g.id
             LEFT JOIN account_aliases aa ON a.id = aa.account_id
@@ -1093,7 +1138,8 @@ def resolve_account_record(row: sqlite3.Row, matched_alias: str = '',
         except Exception:
             pass
     account['provider'] = normalize_provider(account.get('provider'), account.get('email', ''))
-    register_account_graph_token_scope_preference(account)
+    if 'refresh_token' in account:
+        register_account_graph_token_scope_preference(account)
     account['account_type'] = account.get('account_type') or get_provider_meta(
         account['provider'], account.get('email', '')
     ).get('account_type', 'outlook')
@@ -1461,9 +1507,23 @@ def resolve_account_refresh_state(account: Dict[str, Any],
     }
 
 
+def serialize_account_summaries(accounts, *, external=False):
+    if not accounts:
+        return []
+    window_days = get_refresh_token_expiry_window_days()
+    return [
+        serialize_account_summary(
+            account, {}, include_client_meta=not external, include_imap_meta=not external,
+            warning_window_days=window_days,
+        )
+        for account in accounts
+    ]
+
+
 def serialize_account_summary(account: Dict[str, Any], last_refresh_log: Optional[Dict[str, Any]] = None,
                               include_client_meta: bool = True,
-                              include_imap_meta: bool = True) -> Dict[str, Any]:
+                              include_imap_meta: bool = True,
+                              warning_window_days: Optional[int] = None) -> Dict[str, Any]:
     """序列化账号摘要，默认隐藏敏感字段"""
     client_id = account.get('client_id') or ''
     refresh_state = resolve_account_refresh_state(account, last_refresh_log)
@@ -1491,11 +1551,13 @@ def serialize_account_summary(account: Dict[str, Any], last_refresh_log: Optiona
         'refresh_token_expires_at': account.get('refresh_token_expires_at'),
         'refresh_token_warning': get_refresh_token_rotation_warning(
             account.get('refresh_token_expires_at'),
-            warning_window_days=get_refresh_token_expiry_window_days(),
+            warning_window_days=(
+                get_refresh_token_expiry_window_days() if warning_window_days is None else warning_window_days
+            ),
         ) if (
             str(account.get('account_type') or 'outlook').strip().lower() == 'outlook'
             and str(account.get('client_id') or '').strip()
-            and str(account.get('refresh_token') or '').strip()
+            and (account.get('has_refresh_token') or str(account.get('refresh_token') or '').strip())
         ) else '',
         'last_refresh_status': refresh_state['last_refresh_status'],
         'last_refresh_error': refresh_state['last_refresh_error'],

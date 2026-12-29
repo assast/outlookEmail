@@ -229,27 +229,28 @@ class SystemSkinManagementTests(unittest.TestCase):
         response = self.client.get('/')
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        asset_hash = web_outlook_app.get_frontend_asset_hash()
+        asset_hash = web_outlook_app.compute_static_assets_hash(web_outlook_app.INDEX_CSS_FILES)
 
         self.assertIn('no-store', response.headers.get('Cache-Control', ''))
         self.assertIn(f'/assets/index.css?v={asset_hash}', html)
-        self.assertIn(f'/static/js/index/01-core.js?v={asset_hash}', html)
-        self.assertIn(f'/static/js/index/11-email-shares.js?v={asset_hash}', html)
+        for filename in web_outlook_app.INDEX_JS_FILES:
+            script_hash = web_outlook_app.compute_static_assets_hash((filename,))
+            self.assertIn(f'/static/{filename}?v={script_hash}', html)
 
     def test_index_template_frontend_scripts_match_hash_manifest(self):
         template = Path(web_outlook_app.app.template_folder) / 'index.html'
         html = template.read_text(encoding='utf-8')
         script_files = re.findall(
-            r"url_for\('static', filename='([^']+)', v=frontend_asset_hash\)",
+            r"index_script_urls\['([^']+)'\]",
             html,
         )
 
         self.assertEqual(script_files, list(web_outlook_app.INDEX_JS_FILES))
-        self.assertIn("url_for('bundled_index_css', v=frontend_asset_hash)", html)
+        self.assertIn("url_for('bundled_index_css', v=index_css_hash)", html)
         self.assertNotRegex(html, r"url_for\('static', filename='js/index/[^']+'\)")
 
     def test_bundled_index_css_cache_control_depends_on_version_param(self):
-        asset_hash = web_outlook_app.get_frontend_asset_hash()
+        asset_hash = web_outlook_app.compute_static_assets_hash(web_outlook_app.INDEX_CSS_FILES)
 
         versioned_response = self.client.get(f'/assets/index.css?v={asset_hash}')
         self.assertEqual(versioned_response.status_code, 200)

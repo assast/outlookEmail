@@ -22,6 +22,8 @@
 
         // 加载临时邮箱列表
         async function loadTempEmails(forceRefresh = false) {
+            const requestId = ++accountListRequestSeq;
+            resetAccountListSource(true);
             const container = document.getElementById('accountList');
 
             if (!forceRefresh && accountsCache['temp']) {
@@ -35,8 +37,10 @@
                 const response = await fetch('/api/temp-emails');
                 const data = await response.json();
 
+                if (requestId !== accountListRequestSeq) return;
                 if (data.success) {
                     await loadCloudflareChannelsForTempEmails(forceRefresh);
+                    if (requestId !== accountListRequestSeq) return;
                     accountsCache['temp'] = data.emails;
                     renderTempEmailList(data.emails);
 
@@ -52,6 +56,7 @@
                     });
                 }
             } catch (error) {
+                if (requestId !== accountListRequestSeq) return;
                 container.innerHTML = renderEmptyStateMarkup('⚠️', '加载失败', {
                     onAction: 'loadTempEmails(true)',
                     actionTitle: '刷新临时邮箱列表'
@@ -118,6 +123,8 @@
                 })
                 : [];
 
+            resetAccountListView(true);
+            accountListView.rows = filtered;
             if (filtered.length === 0 && cloudflareGlobalEntries.length === 0) {
                 const providerName = filter === 'duckmail' ? 'DuckMail' : (filter === 'cloudflare' ? 'Cloudflare' : 'GPTMail');
                 const hasAdvancedFilters = !!searchQuery || hasActiveTagFilters();
@@ -702,10 +709,7 @@
             currentCloudflareGlobalChannelName = '';
             isTempEmailGroup = true;
             currentMethod = 'gptmail';
-            currentEmailId = null;
-            currentEmailDetail = null;
-            currentSkip = 0;
-            hasMoreEmails = false;
+            beginMailboxListContextChange();
 
             document.getElementById('currentAccount').classList.add('show');
             document.getElementById('currentAccountEmail').textContent = email + ' (临时)';
@@ -777,11 +781,8 @@
                 updateGraphSendMailAvailability();
             }
             currentMethod = 'cloudflare-admin';
-            currentEmailId = null;
-            currentEmailDetail = null;
-            currentEmails = [];
+            beginMailboxListContextChange();
             isTempEmailGroup = true;
-            currentSkip = 0;
             hasMoreEmails = true;
 
             document.getElementById('currentAccount').classList.add('show');
@@ -878,17 +879,16 @@
         async function loadCloudflareGlobalMessages() {
             const container = document.getElementById('emailList');
             container.innerHTML = `${renderCloudflareGlobalFilterBar()}<div class="loading"><div class="loading-spinner"></div></div>`;
-            currentEmailId = null;
-            currentEmailDetail = null;
-            currentEmails = [];
+            beginMailboxListContextChange();
             currentMethod = 'cloudflare-admin';
-            currentSkip = 0;
             hasMoreEmails = true;
 
             setTempEmailListLoadingState(true);
 
+            const context = { account: currentAccount, folder: currentFolder, requestId: emailListRequestSeq };
             try {
                 const data = await fetchCloudflareGlobalMessagesPage(0);
+                if (!isCurrentMailboxContext(context)) return;
 
                 if (data.success) {
                     currentEmails = data.emails || [];
@@ -908,13 +908,14 @@
                     })}`;
                 }
             } catch (error) {
+                if (!isCurrentMailboxContext(context)) return;
                 hasMoreEmails = false;
                 container.innerHTML = `${renderCloudflareGlobalFilterBar()}${renderEmptyStateMarkup('⚠️', '网络错误，请重试', {
                     onAction: 'loadCloudflareGlobalMessages()',
                     actionTitle: '刷新邮件列表'
                 })}`;
             } finally {
-                setTempEmailListLoadingState(false);
+                if (isCurrentMailboxContext(context)) setTempEmailListLoadingState(false);
             }
         }
 
@@ -937,8 +938,10 @@
                 refreshBtn.disabled = true;
             }
 
+            const context = { account: currentAccount, folder: currentFolder, requestId: emailListRequestSeq };
             try {
                 const data = await fetchCloudflareGlobalMessagesPage(nextOffset);
+                if (!isCurrentMailboxContext(context)) return;
 
                 if (!data.success) {
                     hasMoreEmails = false;
@@ -949,6 +952,7 @@
                 }
 
                 if (Array.isArray(data.emails) && data.emails.length > 0) {
+                    const appendFrom = currentEmails.length;
                     currentEmails = currentEmails.concat(data.emails);
                     hasMoreEmails = data.has_more === true;
                     currentSkip = hasMoreEmails ? getCloudflareGlobalNextOffset(data, nextOffset) : currentEmails.length;
@@ -958,7 +962,7 @@
 
                     document.getElementById('emailCount').textContent = `(${currentEmails.length})`;
                     updateCloudflareGlobalMethodTag(data);
-                    renderEmailList(currentEmails);
+                    renderEmailList(currentEmails, appendFrom);
                     scheduleEmailListLoadCheck(80);
                 } else {
                     hasMoreEmails = false;
@@ -969,37 +973,28 @@
                     }
                 }
             } catch (error) {
+                if (!isCurrentMailboxContext(context)) return;
                 const loadingEl = document.getElementById('loadingMore');
                 if (loadingEl) loadingEl.remove();
                 showToast('加载 Cloudflare所有邮件失败', 'error');
             } finally {
-                isLoadingMore = false;
-                if (refreshBtn) {
-                    refreshBtn.disabled = false;
+                if (isCurrentMailboxContext(context)) {
+                    isLoadingMore = false;
+                    if (refreshBtn) refreshBtn.disabled = false;
                 }
             }
         }
 
         function getCloudflareGlobalMessageDetail(messageId, index) {
-            currentEmailId = messageId;
-            syncRemoteImageToggle();
-            resetRemoteImagesAllowance();
-            document.querySelectorAll('.email-item').forEach((item, i) => {
-                item.classList.toggle('active', i === index);
-            });
-
-            document.getElementById('emailDetailToolbar').style.display = 'flex';
-            const deleteBtn = document.querySelector('#emailDetailToolbar .batch-btn.danger');
-            if (deleteBtn) deleteBtn.style.display = 'none';
-            showMobileEmailDetail();
-
             const email = currentEmails[index];
             if (!email) {
                 document.getElementById('emailDetail').innerHTML = renderEmptyStateMarkup('⚠️', '邮件不存在');
                 return;
             }
+            beginEmailDetail(email, index);
             currentEmailDetail = email;
             renderEmailDetail(email);
+            setDetailActionsDisabled(false);
         }
 
         // 清空临时邮箱的所有邮件
@@ -1103,14 +1098,15 @@
 
             const container = document.getElementById('emailList');
             container.innerHTML = '<div class="loading"><div class="loading-spinner"></div></div>';
-            currentEmailId = null;
-            currentEmailDetail = null;
+            beginMailboxListContextChange();
 
             setTempEmailListLoadingState(true);
 
+            const context = { account: currentAccount, folder: currentFolder, requestId: emailListRequestSeq };
             try {
                 const response = await fetch(`/api/temp-emails/${encodeURIComponent(email)}/messages`);
                 const data = await response.json();
+                if (!isCurrentMailboxContext(context)) return;
 
                 if (data.success) {
                     currentEmails = data.emails;
@@ -1137,12 +1133,13 @@
                     });
                 }
             } catch (error) {
+                if (!isCurrentMailboxContext(context)) return;
                 container.innerHTML = renderEmptyStateMarkup('⚠️', '网络错误，请重试', {
                     onAction: 'refreshEmails()',
                     actionTitle: '刷新邮件列表'
                 });
             } finally {
-                setTempEmailListLoadingState(false);
+                if (isCurrentMailboxContext(context)) setTempEmailListLoadingState(false);
             }
         }
 
@@ -1153,27 +1150,20 @@
                 return;
             }
 
-            currentEmailId = messageId;
-            document.querySelectorAll('.email-item').forEach((item, i) => {
-                item.classList.toggle('active', i === index);
-            });
-
-            document.getElementById('emailDetailToolbar').style.display = 'flex';
-            syncRemoteImageToggle();
-            resetRemoteImagesAllowance();
-            const deleteBtn = document.querySelector('#emailDetailToolbar .batch-btn.danger');
-            if (deleteBtn) deleteBtn.style.display = 'none';
-            showMobileEmailDetail();
-
+            const email = currentEmails[index];
+            if (!email || String(email.id) !== String(messageId)) return;
+            const context = beginEmailDetail(email, index);
             const container = document.getElementById('emailDetail');
             container.innerHTML = '<div class="loading"><div class="loading-spinner"></div></div>';
 
             try {
-                const response = await fetch(`/api/temp-emails/${encodeURIComponent(currentAccount)}/messages/${encodeURIComponent(messageId)}`);
+                const response = await fetch(`/api/temp-emails/${encodeURIComponent(currentAccount)}/messages/${encodeURIComponent(messageId)}`, { signal: context.controller.signal });
                 const data = await response.json();
+                if (!isCurrentEmailDetail(context)) return;
 
                 if (data.success) {
                     renderEmailDetail(data.email);
+                    setDetailActionsDisabled(false);
                 } else {
                     handleApiError(data, '加载邮件详情失败');
                     container.innerHTML = `
@@ -1184,6 +1174,7 @@
                     `;
                 }
             } catch (error) {
+                if (!isCurrentEmailDetail(context)) return;
                 container.innerHTML = `
                     <div class="empty-state">
                         <div class="empty-state-icon">⚠️</div>

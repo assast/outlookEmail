@@ -630,22 +630,14 @@ def api_get_settings():
     )
     settings['cloudflare_ai_username_api_key_configured'] = bool(cloudflare_ai_api_key)
     settings['cloudflare_ai_username_api_key_masked'] = '********' if cloudflare_ai_api_key else ''
-    settings['app_timezone'] = get_app_timezone()
+    settings.update(get_inbox_preferences(settings))
     settings['email_share_public_base_url'] = get_setting('email_share_public_base_url', '')
     settings['refresh_token_expires_within_days'] = get_setting('refresh_token_expires_within_days', '7')
     settings['refresh_token_default_lifetime_days'] = get_setting('refresh_token_default_lifetime_days', '90')
     settings['refresh_token_include_missing_anchor'] = get_setting(
         'refresh_token_include_missing_anchor', 'true'
     )
-    settings['show_account_created_at'] = get_setting('show_account_created_at', 'true')
-    settings['show_account_sort_order'] = get_setting('show_account_sort_order', 'false')
-    settings['show_group_id'] = get_setting('show_group_id', 'true')
-    settings['show_project_management'] = get_setting('show_project_management', 'false')
     settings['mail_fetch_timeout_seconds'] = str(get_mail_fetch_timeout_seconds())
-    settings['normal_mail_local_retention_enabled'] = get_setting(
-        'normal_mail_local_retention_enabled',
-        'false',
-    )
     skin_settings = get_skin_settings_payload()
     settings['active_skin_id'] = skin_settings['active_skin_id']
     settings['configured_skin_id'] = skin_settings['configured_skin_id']

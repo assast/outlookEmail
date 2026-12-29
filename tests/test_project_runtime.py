@@ -2541,10 +2541,10 @@ class FrontendEmailListSecurityTests(unittest.TestCase):
         self.assertIn('errorText.textContent = detailErrorMessage;', self.emails_js)
 
     def test_delete_emails_removes_matching_cached_rows_and_preserves_unrelated_detail(self):
-        self.assertIn('function removeDeletedEmailsFromCachedLists(deletedIds, account = currentAccount)', self.emails_js)
-        self.assertIn('cacheValue.emails = cacheValue.emails.filter(email => !normalizedIds.has(String(email.id)));', self.emails_js)
-        self.assertIn('removeDeletedEmailsFromCachedLists(deletedIds);', self.emails_js)
-        self.assertIn('if (currentEmailDetail && deletedIds.has(String(currentEmailDetail.id)))', self.emails_js)
+        self.assertIn('function removeMailboxRows(account, keys, emptyMessage)', self.emails_js)
+        self.assertIn('cache.emails.filter(email => !keys.has(getEmailMessageStableKey(email, folder)))', self.emails_js)
+        self.assertIn('removeMailboxRows(account, successfulEmailKeys(items, deletedIds, result, account)', self.emails_js)
+        self.assertIn('if (activeEmailDetail && keys.has(activeEmailDetail.key))', self.emails_js)
         self.assertIn('function buildEmailDeleteItems(sourceItems)', self.emails_js)
         self.assertIn('items', self.emails_js)
         self.assertIn('method: getRemoteMailboxMethodFallback()', self.emails_js)
@@ -2591,12 +2591,13 @@ class FrontendTimezoneBootstrapTests(unittest.TestCase):
         oauth_js = pathlib.Path(ROOT_DIR, 'static', 'js', 'index', '06-utils-oauth.js').read_text(encoding='utf-8')
         refresh_js = pathlib.Path(ROOT_DIR, 'static', 'js', 'index', '08-refresh.js').read_text(encoding='utf-8')
 
-        self.assertIn('async function loadAppTimeZoneFromSettings()', core_js)
-        self.assertIn("fetch('/api/settings'", core_js)
-        self.assertIn('await loadAppTimeZoneFromSettings();', core_js)
-        self.assertLess(core_js.index('await loadAppTimeZoneFromSettings();'), core_js.index('loadGroups();'))
-        self.assertIn('setShowAccountCreatedAt(String(data?.settings?.show_account_created_at) !== \'false\');', core_js)
-        self.assertIn('setShowAccountSortOrder(String(data?.settings?.show_account_sort_order) === \'true\');', core_js)
+        self.assertIn('function applyInboxPreferences(settings)', core_js)
+        self.assertNotIn("fetch('/api/settings'", core_js)
+        self.assertLess(core_js.index('applyInboxPreferences(window.OUTLOOK_EMAIL_CONFIG.preferences);'),
+                        core_js.index('loadGroups();'))
+        self.assertIn('setAppTimeZone(settings.app_timezone);', core_js)
+        self.assertIn('setShowAccountCreatedAt(String(settings.show_account_created_at) !== \'false\');', core_js)
+        self.assertIn('setShowAccountSortOrder(String(settings.show_account_sort_order) === \'true\');', core_js)
         self.assertIn('const timeZone = getAppTimeZone();', oauth_js)
         self.assertIn('timeZone: getAppTimeZone()', refresh_js)
 
@@ -2893,7 +2894,7 @@ class FrontendTimezoneBootstrapTests(unittest.TestCase):
         self.assertIn('settings.show_account_sort_order = showAccountSortOrder;', settings_js)
         self.assertIn("document.getElementById('settingsShowGroupId').checked = String(data.settings.show_group_id) !== 'false';", settings_js)
         self.assertIn('settings.show_group_id = showGroupId;', settings_js)
-        self.assertIn("setShowGroupId(String(data?.settings?.show_group_id) !== 'false');", core_js)
+        self.assertIn("setShowGroupId(String(settings.show_group_id) !== 'false');", core_js)
         self.assertIn('if (!shouldShowGroupId()) {', core_js)
 
     def test_settings_ui_reorganizes_general_and_gptmail_sections(self):

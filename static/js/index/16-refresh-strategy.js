@@ -77,18 +77,10 @@ async function loadLegacyRefreshStrategyStatus() {
             : strategy.mode === 'legacy'
             ? `当前生效模式：${modeLabel}。本区旧启停、Cron 和周期配置正在控制自动刷新。`
             : `当前生效模式：${modeLabel}。旧周期字段保留但只读；选择新模式并保存后，旧策略会永久关闭。`;
-        const legacyControls = document.querySelectorAll(
-            '#settingsRefreshSection #enableScheduledRefresh, '
-            + '#settingsRefreshSection input[name="refreshStrategy"], '
-            + '#settingsRefreshSection #refreshIntervalDays, '
-            + '#settingsRefreshSection #refreshCron, '
-            + '#settingsRefreshSection #cronStrategyContainer button'
-        );
-        legacyControls.forEach(control => {
-            control.disabled = strategy.mode !== 'legacy' || !strategy.legacy_available;
-        });
+        setLegacyRefreshControlsEnabled(strategy.mode === 'legacy' && strategy.legacy_available === true);
     } catch (error) {
-        status.textContent = '当前生效模式由独立刷新策略页面管理。';
+        setLegacyRefreshControlsEnabled(false);
+        status.textContent = '刷新策略读取失败，旧版设置暂时只读。';
     }
 }
 
@@ -127,6 +119,7 @@ async function saveRefreshStrategySettings(button) {
 }
 
 async function showRefreshStrategyManagement(updateLocation = true) {
+    workspaceNavigation.pending = null;
     closeAllModals();
     if (typeof closeNavbarActionsMenu === 'function') closeNavbarActionsMenu();
     if (typeof closeMobilePanels === 'function') closeMobilePanels();
@@ -138,6 +131,7 @@ async function showRefreshStrategyManagement(updateLocation = true) {
 }
 
 function hideRefreshStrategyManagement(updateLocation = true) {
+    if (updateLocation) workspaceNavigation.pending = null;
     document.getElementById('refreshStrategyManagementView').hidden = true;
     document.documentElement.classList.remove('refresh-strategy-workspace-open');
     if (updateLocation) {
@@ -153,12 +147,3 @@ async function openLegacyRefreshSettings() {
     await showSettingsModal();
     setTimeout(() => scrollSettingsSection('settingsRefreshSection'), 0);
 }
-
-document.addEventListener('DOMContentLoaded', () => {
-    const restoreWorkspace = () => {
-        if (window.location.pathname === '/refresh-strategy') showRefreshStrategyManagement(false);
-        else hideRefreshStrategyManagement(false);
-    };
-    window.addEventListener('popstate', restoreWorkspace);
-    if (window.location.pathname === '/refresh-strategy') restoreWorkspace();
-});

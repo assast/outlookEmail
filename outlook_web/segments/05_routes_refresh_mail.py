@@ -2651,6 +2651,7 @@ def unwrap_email_action_error(entry: Any) -> Any:
 def merge_email_action_results(results: List[Dict[str, Any]]) -> Dict[str, Any]:
     merged_updated_ids: List[str] = []
     merged_deleted_ids: List[str] = []
+    successful_items = []
     merged_errors: List[Any] = []
     success_count = 0
     failed_count = 0
@@ -2660,6 +2661,7 @@ def merge_email_action_results(results: List[Dict[str, Any]]) -> Dict[str, Any]:
         failed_count += int(result.get('failed_count', 0) or 0)
         merged_updated_ids.extend([str(item) for item in (result.get('updated_ids') or []) if str(item)])
         merged_deleted_ids.extend([str(item) for item in (result.get('deleted_ids') or []) if str(item)])
+        successful_items.extend(result.get('successful_items') or [])
         merged_errors.extend(result.get('errors') or [])
 
     deduped_updated_ids = list(dict.fromkeys(merged_updated_ids))
@@ -2669,6 +2671,7 @@ def merge_email_action_results(results: List[Dict[str, Any]]) -> Dict[str, Any]:
         'success_count': success_count,
         'failed_count': failed_count,
         'updated_ids': deduped_updated_ids,
+        'successful_items': successful_items,
         'deleted_ids': deduped_deleted_ids,
         'errors': merged_errors,
     }
@@ -2677,114 +2680,58 @@ def merge_email_action_results(results: List[Dict[str, Any]]) -> Dict[str, Any]:
     return merged_result
 
 
+def successful_email_action_items(items, result, fallback_id_mode):
+    """IMAP 按文件夹返回明细。Graph 和旧接口仅按 ID 返回时，只接受可确定的成功项。"""
+    if 'successful_items' in result:
+        return result['successful_items']
+
+    requested = normalize_email_action_items(items)
+    for item in requested:
+        item['id_mode'] = item['id_mode'] or fallback_id_mode
+    ids = {str(value) for value in (result.get('deleted_ids') or result.get('updated_ids') or [])}
+    complete = (result.get('success') and not result.get('failed_count')
+                and result.get('success_count', len(requested)) == len(requested))
+    if complete and not ids:
+        return requested
+
+    # 同一批中同号 UID 部分成功时，旧回执无法指出成功的是哪一封。
+    identities = {}
+    for item in requested:
+        identities.setdefault(item['id'], set()).add((item['folder'], item['id_mode']))
+    return [item for item in requested if item['id'] in ids
+            and (complete or len(identities[item['id']]) == 1)]
+
+
+def apply_retained_mail_action(account, items, result, fallback_id_mode, db, *, delete):
+    # 在合并不同通道的响应前记录身份，前端和本地表使用同一组成功项。
+    succeeded = successful_email_action_items(items, result, fallback_id_mode)
+    result['successful_items'] = succeeded
+    account_id = int((account or {}).get('id') or 0)
+    if not account_id or not succeeded:
+        return 0
+
+    keys = {(account_id, item['folder'], item['id'], item['id_mode']) for item in succeeded}
+    statement = ('DELETE FROM retained_normal_mail_messages' if delete else
+                 'UPDATE retained_normal_mail_messages SET is_read = 1, updated_at = CURRENT_TIMESTAMP')
+    statement += ' WHERE account_id = ? AND folder = ? AND provider_message_id = ? AND id_mode = ?'
+    database = db or get_db()
+    changed = 0
+    for key in keys:
+        changed += max(0, database.execute(statement, key).rowcount or 0)
+    database.commit()
+    return changed
+
+
 def mark_retained_normal_mail_rows_read(account: Dict[str, Any], items: List[Dict[str, str]],
                                         result: Dict[str, Any], fallback_id_mode: str = '',
                                         db=None) -> int:
-    account_id = int((account or {}).get('id') or 0)
-    updated_ids = {
-        str(message_id or '').strip()
-        for message_id in (result or {}).get('updated_ids') or []
-        if str(message_id or '').strip()
-    }
-    if not account_id or not updated_ids:
-        return 0
-
-    keys = []
-    seen_keys = set()
-    for item in items or []:
-        message_id = str((item or {}).get('id') or '').strip()
-        if message_id not in updated_ids:
-            continue
-
-        folder = normalize_folder_name((item or {}).get('folder', 'inbox'))
-        id_mode = str((item or {}).get('id_mode') or fallback_id_mode or '').strip().lower()
-        if not id_mode:
-            continue
-
-        key = (account_id, folder, message_id, id_mode)
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-        keys.append(key)
-
-    if not keys:
-        return 0
-
-    database = db or get_db()
-    updated_count = 0
-    for key in keys:
-        cursor = database.execute(
-            '''
-            UPDATE retained_normal_mail_messages
-            SET is_read = 1, updated_at = CURRENT_TIMESTAMP
-            WHERE account_id = ? AND folder = ? AND provider_message_id = ? AND id_mode = ?
-            ''',
-            key
-        )
-        updated_count += max(0, cursor.rowcount or 0)
-    database.commit()
-    return updated_count
+    return apply_retained_mail_action(account, items, result, fallback_id_mode, db, delete=False)
 
 
-def get_successfully_deleted_message_ids(result: Dict[str, Any], requested_ids: List[str]) -> List[str]:
-    if not (result or {}).get('success'):
-        return []
-
-    for field_name in ('deleted_ids', 'updated_ids'):
-        explicit_ids = [
-            str(message_id or '').strip()
-            for message_id in (result or {}).get(field_name) or []
-            if str(message_id or '').strip()
-        ]
-        if explicit_ids:
-            return list(dict.fromkeys(explicit_ids))
-
-    normalized_requested = [
-        str(message_id or '').strip()
-        for message_id in requested_ids or []
-        if str(message_id or '').strip()
-    ]
-    if not normalized_requested:
-        return []
-
-    success_count = int((result or {}).get('success_count', len(normalized_requested)) or 0)
-    failed_count = int((result or {}).get('failed_count', 0) or 0)
-    if failed_count == 0 and success_count == len(normalized_requested):
-        return list(dict.fromkeys(normalized_requested))
-    return []
-
-
-def delete_retained_normal_mail_rows(account: Dict[str, Any], requested_ids: List[str],
+def delete_retained_normal_mail_rows(account: Dict[str, Any], requested_ids: List[Any],
                                      result: Dict[str, Any], fallback_id_mode: str = '',
                                      db=None) -> int:
-    account_id = int((account or {}).get('id') or 0)
-    deleted_ids = get_successfully_deleted_message_ids(result, requested_ids)
-    if not account_id or not deleted_ids:
-        return 0
-
-    database = db or get_db()
-    id_mode = str(fallback_id_mode or '').strip().lower()
-    deleted_count = 0
-    for message_id in deleted_ids:
-        if id_mode:
-            cursor = database.execute(
-                '''
-                DELETE FROM retained_normal_mail_messages
-                WHERE account_id = ? AND provider_message_id = ? AND id_mode = ?
-                ''',
-                (account_id, message_id, id_mode)
-            )
-        else:
-            cursor = database.execute(
-                '''
-                DELETE FROM retained_normal_mail_messages
-                WHERE account_id = ? AND provider_message_id = ?
-                ''',
-                (account_id, message_id)
-            )
-        deleted_count += max(0, cursor.rowcount or 0)
-    database.commit()
-    return deleted_count
+    return apply_retained_mail_action(account, requested_ids, result, fallback_id_mode, db, delete=True)
 
 
 def split_email_action_items_by_method(items: List[Dict[str, str]], method: str) -> tuple[List[Dict[str, str]], List[Dict[str, str]]]:
@@ -2862,7 +2809,7 @@ def delete_imap_account_emails(account: Dict[str, Any], items: List[Dict[str, st
     )
     delete_retained_normal_mail_rows(
         account,
-        [item['id'] for item in items],
+        items,
         result,
         fallback_id_mode='uid',
     )
@@ -2881,7 +2828,7 @@ def delete_graph_items(account: Dict[str, Any], items: List[Dict[str, str]],
     )
     delete_retained_normal_mail_rows(
         account,
-        [item['id'] for item in items],
+        items,
         result,
         fallback_id_mode='graph',
     )
@@ -2913,7 +2860,7 @@ def delete_oauth_imap_items(account: Dict[str, Any], items: List[Dict[str, str]]
         )
     delete_retained_normal_mail_rows(
         account,
-        [item['id'] for item in items],
+        items,
         result,
         fallback_id_mode='uid',
     )

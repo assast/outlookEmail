@@ -1,7 +1,7 @@
         /* global accountSelectionMode, applyPendingNewMailSync, closeAllModals, debounce, ensureForwardingSettingsUI, handleGlobalGroupPointerMove, handleGlobalGroupPointerUp, hasPendingNewMailSync, initAccountListScroll, initAccountPageSizeSelect, initAccountSearchInput, initAccountSearchScopeSelect, initAccountSelectionGestures, initColorPicker, initEmailListScroll, loadGroups, loadMoreCloudflareGlobalMessages, loadTags, renderEmailList, saveAccountSearchQueryPreference, scheduleEmailListLoadCheck, searchAccounts */
 
         // 全局状态
-        let csrfToken = null;
+        let csrfToken = window.OUTLOOK_EMAIL_CONFIG?.csrfToken || null;
         let currentAccount = null;
         let currentAccountSummary = null;
         let currentGroupId = null;
@@ -165,7 +165,10 @@
             return 'UTC';
         }
 
+        let absoluteDateFormatter = null;
+
         function setAppTimeZone(timeZone) {
+            absoluteDateFormatter = null;
             appTimeZone = normalizeAppTimeZone(timeZone);
             return appTimeZone;
         }
@@ -201,11 +204,21 @@
             return showGroupId !== false;
         }
 
+        function applyProjectManagementVisibility() {
+            const visible = typeof shouldShowProjectManagement === 'function' && shouldShowProjectManagement();
+            const mobileBtn = document.getElementById('projectManagementBtn');
+            const desktopBtn = document.getElementById('desktopProjectManagementBtn');
+            if (mobileBtn) {
+                mobileBtn.style.display = visible ? '' : 'none';
+            }
+            if (desktopBtn) {
+                desktopBtn.style.display = visible ? '' : 'none';
+            }
+        }
+
         function setShowProjectManagement(enabled) {
             showProjectManagement = enabled === true;
-            if (typeof applyProjectManagementVisibility === 'function') {
-                applyProjectManagementVisibility();
-            }
+            applyProjectManagementVisibility();
             return showProjectManagement;
         }
 
@@ -256,14 +269,17 @@
                 return '-';
             }
 
-            return date.toLocaleString('zh-CN', {
-                timeZone: getAppTimeZone(),
-                year: 'numeric',
-                month: '2-digit',
-                day: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit',
-            });
+            if (!absoluteDateFormatter) {
+                absoluteDateFormatter = new Intl.DateTimeFormat('zh-CN', {
+                    timeZone: getAppTimeZone(),
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                });
+            }
+            return absoluteDateFormatter.format(date);
         }
 
         function getAvailableAppTimeZones() {
@@ -1419,11 +1435,17 @@
         const originalFetch = window.fetch.bind(window);
 
         // 初始化 CSRF Token
-        async function initCSRFToken(forceRefresh = false) {
-            if (csrfToken && !forceRefresh) {
-                return csrfToken;
-            }
+        let csrfRequest = null;
 
+        function initCSRFToken(forceRefresh = false) {
+            if (csrfToken && !forceRefresh) return Promise.resolve(csrfToken);
+            if (!csrfRequest) {
+                csrfRequest = requestCSRFToken().finally(() => { csrfRequest = null; });
+            }
+            return csrfRequest;
+        }
+
+        async function requestCSRFToken() {
             try {
                 const response = await originalFetch('/api/csrf-token', {
                     cache: 'no-store',
@@ -1526,40 +1548,91 @@
             return fetchWithCSRF(url, options);
         };
 
-        async function loadAppTimeZoneFromSettings() {
-            try {
-                const response = await fetch('/api/settings', {
-                    method: 'GET',
-                    cache: 'no-store',
-                    credentials: 'same-origin'
-                });
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok || !data?.success) {
-                    return null;
-                }
+        function applyInboxPreferences(settings) {
+            setAppTimeZone(settings.app_timezone);
+            setShowAccountCreatedAt(String(settings.show_account_created_at) !== 'false');
+            setShowAccountSortOrder(String(settings.show_account_sort_order) === 'true');
+            setShowGroupId(String(settings.show_group_id) !== 'false');
+            setShowProjectManagement(String(settings.show_project_management) === 'true');
+            setNormalMailLocalRetentionEnabled(String(settings.normal_mail_local_retention_enabled) === 'true');
+        }
 
-                const timeZone = data?.settings?.app_timezone;
-                if (timeZone) {
-                    setAppTimeZone(timeZone);
+        const managementScripts = new Map();
+        // 两个工作区共用一次导航选择，脚本下载仍分别缓存。
+        const workspaceNavigation = { pending: null };
+
+        function loadManagementScript(name) {
+            const module = managementScripts.get(name);
+            if (module.loading) return module.loading;
+            module.loading = new Promise(resolve => {
+                const script = document.createElement('script');
+                script.src = module.src;
+                script.onload = () => {
+                    if (module.panel) {
+                        const template = document.getElementById(module.panel);
+                        template.replaceWith(template.content);
+                    }
+                    if (module.bind) window[module.bind]();
+                    resolve(true);
+                };
+                script.onerror = () => {
+                    script.remove();
+                    module.loading = null;
+                    showToast('管理功能加载失败，请重试', 'error');
+                    resolve(false);
+                };
+                document.head.appendChild(script);
+            });
+            return module.loading;
+        }
+
+        function initManagementScripts() {
+            // 保留模板上的入口名称，经典脚本加载后会以实际函数替换入口。
+            const scripts = document.getElementById('managementScripts').content.querySelectorAll('script');
+            for (const script of scripts) {
+                const { module, actions, panel, bind } = script.dataset;
+                const state = { src: script.getAttribute('src'), panel, bind };
+                managementScripts.set(module, state);
+                const navigation = module === 'forwarding' || module === 'strategy' ? workspaceNavigation : state;
+                for (const name of actions.split(' ')) {
+                    const open = async (...args) => {
+                        const request = {};
+                        navigation.pending = request;
+                        if (!await loadManagementScript(module) || navigation.pending !== request) return;
+                        if (window[name] === open) {
+                            showToast('管理脚本版本不匹配，请刷新页面', 'error');
+                            return;
+                        }
+                        return window[name](...args);
+                    };
+                    window[name] = open;
                 }
-                setShowAccountCreatedAt(String(data?.settings?.show_account_created_at) !== 'false');
-                setShowAccountSortOrder(String(data?.settings?.show_account_sort_order) === 'true');
-                setShowGroupId(String(data?.settings?.show_group_id) !== 'false');
-                setShowProjectManagement(String(data?.settings?.show_project_management) === 'true');
-                setNormalMailLocalRetentionEnabled(String(data?.settings?.normal_mail_local_retention_enabled) === 'true');
-                return data?.settings || null;
-            } catch (error) {
-                return null;
             }
+
+            function restoreWorkspace() {
+                // 浏览器返回时让尚未加载完的旧页面入口失效。
+                workspaceNavigation.pending = null;
+                managementScripts.forEach(state => { state.pending = null; });
+                const { pathname, searchParams } = new URL(window.location.href);
+                if (pathname === '/forwarding') {
+                    showForwardingManagement(searchParams.get('forwarding_tab') || 'policies', false);
+                } else if (pathname === '/refresh-strategy') {
+                    showRefreshStrategyManagement(false);
+                } else {
+                    if (typeof hideForwardingManagement === 'function') hideForwardingManagement(false);
+                    if (typeof hideRefreshStrategyManagement === 'function') hideRefreshStrategyManagement(false);
+                }
+            }
+            window.addEventListener('popstate', restoreWorkspace);
+            restoreWorkspace();
         }
 
         // 初始化
-        document.addEventListener('DOMContentLoaded', async function () {
-            // 初始化主题
+        document.addEventListener('DOMContentLoaded', function () {
             initTheme();
-            // 初始化 CSRF Token
-            await initCSRFToken();
-            await loadAppTimeZoneFromSettings();
+            void initCSRFToken();
+            applyInboxPreferences(window.OUTLOOK_EMAIL_CONFIG.preferences);
+            initManagementScripts();
             ensureForwardingSettingsUI();
             bindPersistentButtonHandlers();
             document.addEventListener('click', closeAccountActionMenus);
@@ -1677,6 +1750,7 @@
                     searchAccounts(value);
                 }, 300);
                 searchInput.addEventListener('input', function (event) {
+                    accountListRequestSeq++;
                     saveAccountSearchQueryPreference(event.target.value);
                     debouncedSearch(event.target.value);
                 });
@@ -1892,7 +1966,7 @@
             const accountList = document.getElementById('accountList');
             if (accountList && !accountList.dataset.boundActions) {
                 accountList.dataset.boundActions = 'true';
-                accountList.addEventListener('click', function (event) {
+                accountList.addEventListener('click', async function (event) {
                     const menuToggle = event.target.closest('[data-account-menu-toggle]');
                     if (menuToggle) {
                         event.preventDefault();
@@ -1922,7 +1996,9 @@
                     } else if (action === 'toggleStatus') {
                         toggleAccountStatus(accountId, accountStatus);
                     } else if (action === 'outlookAutoAuth') {
-                        queueAccountForOutlookAutoAuth(accountId, accountEmail);
+                        if (await loadManagementScript('uploads')) {
+                            await queueAccountForOutlookAutoAuth(accountId, accountEmail);
+                        }
                     } else if (action === 'edit') {
                         showEditAccountModal(accountId);
                     } else if (action === 'delete') {
@@ -2024,14 +2100,11 @@
                 );
                 const data = await response.json();
 
-                if (!isCurrentMailboxContext(requestContext)) {
-                    const staleLoadingEl = document.getElementById('loadingMore');
-                    if (staleLoadingEl) staleLoadingEl.remove();
-                    return;
-                }
+                if (!isCurrentMailboxContext(requestContext)) return;
 
                 if (data.success && data.emails.length > 0) {
                     // 追加新邮件到列表
+                    const appendFrom = currentEmails.length;
                     currentEmails = currentEmails.concat(data.emails);
                     hasMoreEmails = data.has_more;
                     currentSkip = currentEmails.length;
@@ -2040,8 +2113,7 @@
                     const loadingEl = document.getElementById('loadingMore');
                     if (loadingEl) loadingEl.remove();
 
-                    // 重新渲染邮件列表
-                    renderEmailList(currentEmails);
+                    renderEmailList(currentEmails, appendFrom);
 
                     // 更新邮件数量
                     document.getElementById('emailCount').textContent = `(${currentEmails.length})`;
@@ -2097,14 +2169,13 @@
                     }
                 }
             } catch (error) {
-                const loadingEl = document.getElementById('loadingMore');
-                if (loadingEl) loadingEl.remove();
                 if (isCurrentMailboxContext(requestContext)) {
+                    loadingDiv.remove();
                     showToast(isTimeoutAbortError(error) ? '加载更多邮件超时' : '加载失败', 'error');
                 }
             } finally {
-                isLoadingMore = false;
                 if (isCurrentMailboxContext(requestContext)) {
+                    isLoadingMore = false;
                     // 启用按钮
                     if (refreshBtn) {
                         refreshBtn.disabled = false;

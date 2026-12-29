@@ -9,18 +9,6 @@
             keyword: '',
         };
 
-        function applyProjectManagementVisibility() {
-            const visible = typeof shouldShowProjectManagement === 'function' && shouldShowProjectManagement();
-            const mobileBtn = document.getElementById('projectManagementBtn');
-            const desktopBtn = document.getElementById('desktopProjectManagementBtn');
-            if (mobileBtn) {
-                mobileBtn.style.display = visible ? '' : 'none';
-            }
-            if (desktopBtn) {
-                desktopBtn.style.display = visible ? '' : 'none';
-            }
-        }
-
         function showProjectManagementModal() {
             showModal('projectManagementModal');
             if (!pmState.initialized) {

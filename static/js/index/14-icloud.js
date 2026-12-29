@@ -150,9 +150,9 @@ async function icAction(action, id) {
     });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function bindICloudPanel() {
     icElement('icloudManagementModal').addEventListener('click', event => {
         const button = event.target.closest('[data-ic-action]');
         if (button) icAction(button.dataset.icAction, Number(button.dataset.id) || null);
     });
-});
+}

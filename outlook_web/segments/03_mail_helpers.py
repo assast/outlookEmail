@@ -2796,8 +2796,7 @@ def store_imap_message_flags(mail, message_id: Any, action: str = '+FLAGS.SILENT
 
 def mark_email_items_seen_imap(mail, items: List[Dict[str, Any]], provider: str,
                                default_mode: str = 'uid') -> Dict[str, Any]:
-    success_count = 0
-    updated_ids: List[str] = []
+    successful_items = []
     errors: List[Any] = []
     grouped_items: Dict[str, List[Dict[str, Any]]] = {}
 
@@ -2847,9 +2846,8 @@ def mark_email_items_seen_imap(mail, items: List[Dict[str, Any]], provider: str,
                 preferred_mode=preferred_mode
             )
             if success:
-                success_count += 1
-                updated_ids.append(item['id'])
                 item['id_mode'] = used_mode
+                successful_items.append(item)
                 continue
 
             errors.append({
@@ -2869,12 +2867,14 @@ def mark_email_items_seen_imap(mail, items: List[Dict[str, Any]], provider: str,
             })
 
     total_count = sum(len(group) for group in grouped_items.values())
+    success_count = len(successful_items)
     failed_count = total_count - success_count + sum(1 for item in errors if not item.get('id'))
     return {
         'success': failed_count == 0,
         'success_count': success_count,
         'failed_count': failed_count,
-        'updated_ids': updated_ids,
+        'updated_ids': [item['id'] for item in successful_items],
+        'successful_items': successful_items,
         'errors': errors,
         'error': errors[0]['error'] if errors else None,
     }
@@ -2964,8 +2964,7 @@ def mark_emails_read_imap_generic_result(email_addr: str, imap_password: str, im
 def delete_email_items_imap(mail, items: List[Dict[str, Any]], provider: str,
                             default_mode: str = 'uid') -> Dict[str, Any]:
     """通过 IMAP 永久删除邮件：标记 \\Deleted 后 EXPUNGE。"""
-    success_count = 0
-    deleted_ids: List[str] = []
+    successful_items = []
     errors: List[Any] = []
     grouped_items: Dict[str, List[Dict[str, Any]]] = {}
 
@@ -3007,7 +3006,7 @@ def delete_email_items_imap(mail, items: List[Dict[str, Any]], provider: str,
             errors.extend({'id': item['id'], 'error': folder_error} for item in folder_items)
             continue
 
-        folder_deleted_ids: List[str] = []
+        pending_deletes = []
         for item in folder_items:
             preferred_mode = item.get('id_mode') or default_mode
             success, used_mode, attempts = store_imap_message_flags(
@@ -3018,8 +3017,8 @@ def delete_email_items_imap(mail, items: List[Dict[str, Any]], provider: str,
                 preferred_mode=preferred_mode,
             )
             if success:
-                folder_deleted_ids.append(item['id'])
                 item['id_mode'] = used_mode
+                pending_deletes.append(item)
                 continue
 
             errors.append({
@@ -3038,16 +3037,16 @@ def delete_email_items_imap(mail, items: List[Dict[str, Any]], provider: str,
                 )
             })
 
-        if not folder_deleted_ids:
+        if not pending_deletes:
             continue
 
         try:
             expunge_status, expunge_data = mail.expunge()
             if expunge_status != 'OK':
                 raise imaplib.IMAP4.error(str(expunge_data or expunge_status))
-            success_count += len(folder_deleted_ids)
-            deleted_ids.extend(folder_deleted_ids)
+            successful_items.extend(pending_deletes)
         except Exception as exc:
+            folder_deleted_ids = [item['id'] for item in pending_deletes]
             expunge_error = build_error_payload(
                 'EMAIL_DELETE_EXPUNGE_FAILED',
                 '邮件已标记删除，但永久清除失败',
@@ -3063,11 +3062,14 @@ def delete_email_items_imap(mail, items: List[Dict[str, Any]], provider: str,
             errors.extend({'id': message_id, 'error': expunge_error} for message_id in folder_deleted_ids)
 
     total_count = sum(len(group) for group in grouped_items.values())
+    deleted_ids = [item['id'] for item in successful_items]
+    success_count = len(successful_items)
     failed_count = total_count - success_count + sum(1 for item in errors if not item.get('id'))
     return {
         'success': failed_count == 0,
         'success_count': success_count,
         'failed_count': failed_count,
+        'successful_items': successful_items,
         'deleted_ids': deleted_ids,
         'updated_ids': deleted_ids,
         'errors': errors,

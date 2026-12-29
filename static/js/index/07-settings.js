@@ -277,6 +277,8 @@
 
         // 显示设置模态框
         async function showSettingsModal() {
+            // 保存设置依赖转发模块剔除独立工作区管理的字段。
+            if (!await loadManagementScript('forwarding')) return;
             ensureSettingsScrollSync();
             showModal('settingsModal');
             scrollSettingsSection('settingsGeneralSection');
@@ -1784,7 +1786,19 @@
             }
         }
 
+        function setLegacyRefreshControlsEnabled(enabled) {
+            const legacyControls = document.querySelectorAll(
+                '#settingsRefreshSection #enableScheduledRefresh, '
+                + '#settingsRefreshSection input[name="refreshStrategy"], '
+                + '#settingsRefreshSection #refreshIntervalDays, '
+                + '#settingsRefreshSection #refreshCron, '
+                + '#settingsRefreshSection #cronStrategyContainer button'
+            );
+            legacyControls.forEach(control => { control.disabled = !enabled; });
+        }
+
         async function loadSettings() {
+            setLegacyRefreshControlsEnabled(false);
             ensureForwardingSettingsUI();
             try {
                 const response = await fetch('/api/settings');
@@ -1871,7 +1885,7 @@
                     syncForwardExecutionModeUI();
                     await loadCloudflareChannelsForSettings();
                     await loadNormalMailRetentionStatus();
-                    if (typeof loadLegacyRefreshStrategyStatus === 'function') {
+                    if (await loadManagementScript('strategy')) {
                         await loadLegacyRefreshStrategyStatus();
                     }
                 }
@@ -1892,7 +1906,7 @@
             const appTimeZone = document.getElementById('settingsAppTimezone').value.trim();
             const rawSharePublicBaseUrl = document.getElementById('settingsEmailSharePublicBaseUrl')?.value.trim() || '';
             const strategy = document.querySelector('input[name="refreshStrategy"]:checked').value;
-            const enableScheduled = document.getElementById('enableScheduledRefresh').checked;
+            const legacyToggle = document.getElementById('enableScheduledRefresh');
             const mailFetchTimeoutSeconds = parseInt(document.getElementById('mailFetchTimeoutSeconds').value || '120', 10);
             const showAccountCreatedAt = !!document.getElementById('settingsShowAccountCreatedAt')?.checked;
             const showAccountSortOrder = !!document.getElementById('settingsShowAccountSortOrder')?.checked;
@@ -1960,7 +1974,7 @@
             const webdavBackupChanged = hasWebdavBackupSettingsChanged(webdavBackupSettings);
             const webdavBackupVerifyPassword = document.getElementById('webdavBackupVerifyPassword')?.value || '';
 
-            if (Number.isNaN(days) || days < 1 || days > 90) {
+            if (!legacyToggle.disabled && (Number.isNaN(days) || days < 1 || days > 90)) {
                 showToast('刷新周期必须在 1-90 天之间', 'error');
                 return;
             }
@@ -2080,10 +2094,12 @@
                 }
             }
 
-            settings.refresh_interval_days = days;
+            if (!legacyToggle.disabled) {
+                settings.refresh_interval_days = days;
+                settings.use_cron_schedule = strategy === 'cron';
+                settings.enable_scheduled_refresh = legacyToggle.checked;
+            }
             settings.refresh_delay_seconds = delay;
-            settings.use_cron_schedule = strategy === 'cron';
-            settings.enable_scheduled_refresh = enableScheduled;
             settings.app_timezone = appTimeZone;
             settings.email_share_public_base_url = emailSharePublicBaseUrl;
             settings.mail_fetch_timeout_seconds = mailFetchTimeoutSeconds;
@@ -2124,7 +2140,7 @@
                 settings.webdav_backup_verify_password = webdavBackupVerifyPassword;
             }
 
-            if (strategy === 'cron') {
+            if (!legacyToggle.disabled && strategy === 'cron') {
                 if (!refreshCron) {
                     showToast('请输入 Cron 表达式', 'error');
                     return;

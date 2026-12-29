@@ -197,10 +197,12 @@ def index():
         'index.html',
         app_version=APP_VERSION,
         changelog_url=CHANGELOG_URL,
-        frontend_asset_hash=get_frontend_asset_hash(),
+        index_css_hash=compute_static_assets_hash(INDEX_CSS_FILES),
+        index_script_urls=get_index_script_urls(),
         dompurify_asset_hash=get_dompurify_asset_hash(),
         skin_asset_hash=get_active_skin_asset_hash(),
         mail_fetch_timeout_seconds=get_mail_fetch_timeout_seconds(),
+        inbox_preferences=get_inbox_preferences(),
     ))
     response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
     response.headers['Pragma'] = 'no-cache'
@@ -247,17 +249,6 @@ def get_csrf_token():
 def api_get_groups():
     """获取所有分组"""
     groups = load_groups()
-    # 添加每个分组的邮箱数量
-    for group in groups:
-        if group['name'] == '临时邮箱':
-            # 临时邮箱分组从 temp_emails 表获取数量
-            group['account_count'] = get_temp_email_count()
-            group['descendant_account_count'] = group['account_count']
-            group['sort_position'] = None
-        else:
-            group['account_count'] = get_group_account_count(group['id'])
-            group['descendant_account_count'] = get_group_account_count(group['id'], recursive=True)
-            group['sort_position'] = get_group_sort_position(group['id'])
     return jsonify({'success': True, 'groups': groups})
 
 
@@ -795,39 +786,33 @@ def build_account_list_response(accounts: List[Dict[str, Any]], total: int,
     }
 
 
+def account_page_response(group_id, list_args, query=''):
+    # 同一页的列表与总数使用相同的分组范围，避免重复遍历子树。
+    filters = {
+        'group_id': group_id,
+        'group_ids': get_descendant_group_ids(group_id) if group_id else None,
+        'tag_ids': list_args['tag_ids'],
+        'include_untagged': list_args['include_untagged'],
+        'exclude_tag_ids': list_args['exclude_tag_ids'],
+    }
+    page = {key: list_args[key] for key in ('limit', 'offset', 'sort_by', 'sort_order')}
+    if query:
+        accounts = search_account_records(query, **filters, **page, summary_only=True)
+    else:
+        accounts = load_accounts(**filters, **page, summary_only=True)
+    return jsonify(build_account_list_response(
+        serialize_account_summaries(accounts),
+        count_accounts(query=query, **filters),
+        list_args['limit'],
+        list_args['offset'],
+    ))
+
+
 @app.route('/api/accounts', methods=['GET'])
 @login_required
 def api_get_accounts():
     """获取所有账号"""
-    group_id = request.args.get('group_id', type=int)
-    list_args = get_account_list_request_args()
-    accounts = load_accounts(
-        group_id,
-        limit=list_args['limit'],
-        offset=list_args['offset'],
-        sort_by=list_args['sort_by'],
-        sort_order=list_args['sort_order'],
-        tag_ids=list_args['tag_ids'],
-        include_untagged=list_args['include_untagged'],
-        exclude_tag_ids=list_args['exclude_tag_ids'],
-    )
-
-    # 返回时隐藏敏感信息
-    safe_accounts = []
-    for acc in accounts:
-        safe_accounts.append(serialize_account_summary(acc, {}))
-    total = count_accounts(
-        group_id,
-        tag_ids=list_args['tag_ids'],
-        include_untagged=list_args['include_untagged'],
-        exclude_tag_ids=list_args['exclude_tag_ids'],
-    )
-    return jsonify(build_account_list_response(
-        safe_accounts,
-        total,
-        list_args['limit'],
-        list_args['offset'],
-    ))
+    return account_page_response(request.args.get('group_id', type=int), get_account_list_request_args())
 
 
 @app.route('/api/accounts/reorder', methods=['POST'])
@@ -860,18 +845,8 @@ def api_reorder_accounts():
 def api_external_get_accounts():
     """对外 API：通过 API Key 获取邮箱账号列表"""
     group_id = request.args.get('group_id', type=int)
-    accounts = load_accounts(group_id, include_descendants=False)
-
-    safe_accounts = []
-    for acc in accounts:
-        safe_accounts.append(
-            serialize_account_summary(
-                acc,
-                {},
-                include_client_meta=False,
-                include_imap_meta=False
-            )
-        )
+    accounts = load_accounts(group_id, include_descendants=False, summary_only=True)
+    safe_accounts = serialize_account_summaries(accounts, external=True)
 
     return jsonify({
         'success': True,
@@ -1847,34 +1822,7 @@ def api_search_accounts():
     if len(normalize_account_search_terms(query)) > ACCOUNT_SEARCH_MAX_TERMS:
         return jsonify({'success': False, 'error': f'搜索关键词最多支持 {ACCOUNT_SEARCH_MAX_TERMS} 个'}), 400
 
-    accounts = search_account_records(
-        query,
-        group_id=group_id,
-        limit=list_args['limit'],
-        offset=list_args['offset'],
-        sort_by=list_args['sort_by'],
-        sort_order=list_args['sort_order'],
-        tag_ids=list_args['tag_ids'],
-        include_untagged=list_args['include_untagged'],
-        exclude_tag_ids=list_args['exclude_tag_ids'],
-    )
-    safe_accounts = []
-    for acc in accounts:
-        safe_accounts.append(serialize_account_summary(acc, {}))
-
-    total = count_accounts(
-        group_id,
-        query=query,
-        tag_ids=list_args['tag_ids'],
-        include_untagged=list_args['include_untagged'],
-        exclude_tag_ids=list_args['exclude_tag_ids'],
-    )
-    return jsonify(build_account_list_response(
-        safe_accounts,
-        total,
-        list_args['limit'],
-        list_args['offset'],
-    ))
+    return account_page_response(group_id, list_args, query)
 
 
 @app.route('/api/accounts/<int:account_id>', methods=['GET'])

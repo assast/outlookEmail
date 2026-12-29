@@ -1251,6 +1251,19 @@
             };
         }
 
+        function resetAccountListSource(isTemp = false) {
+            // 替换列表会触发滚动事件，先让旧分页和批量选择失效。
+            currentAccountListSource = [];
+            updateAccountPaginationState('', '', null, 0);
+            resetAccountListView(isTemp);
+        }
+
+        function showAccountAppendError() {
+            const button = document.querySelector('#accountPaginationFooter .account-pagination-btn');
+            if (button) button.textContent = '重试';
+            showToast('加载更多账号失败，请重试', 'error');
+        }
+
         function setAccountPaginationLoading(loading) {
             accountPaginationState.loading = loading;
             const footer = document.getElementById('accountPaginationFooter');
@@ -1322,16 +1335,22 @@
                 return;
             }
 
-            const searchQuery = (document.getElementById('globalSearch')?.value || '').trim();
+            const searchQuery = getAccountSearchQuery();
+            const mode = searchQuery ? 'search' : 'group';
+            const key = searchQuery ? `${getAccountSearchScopeKey()}:${searchQuery}` : String(currentGroupId);
+            if (isTempEmailGroup || accountPaginationState.mode !== mode || accountPaginationState.key !== key
+                || accountPaginationState.loaded !== currentAccountListSource.length) return;
             if (searchQuery) {
                 await searchAccounts(searchQuery, false, true);
-            } else if (currentGroupId && !isTempEmailGroup) {
+            } else if (currentGroupId) {
                 await loadAccountsByGroup(currentGroupId, false, true);
             }
         }
 
         // 加载分组下的账号
         async function loadAccountsByGroup(groupId, forceRefresh = false, append = false) {
+            const requestId = ++accountListRequestSeq;
+            if (!append) resetAccountListSource();
             const container = document.getElementById('accountList');
             const cacheAllowed = !hasAccountServerSideFilters();
 
@@ -1359,7 +1378,6 @@
                 params.set('group_id', String(groupId));
             }
             appendAccountListParams(params);
-            const requestId = ++accountListRequestSeq;
 
             try {
                 const response = await fetch(`/api/accounts?${params.toString()}`);
@@ -1380,7 +1398,9 @@
                         delete accountsCache[groupId];
                     }
                     updateAccountPaginationState('group', String(groupId), data, nextAccounts.length);
-                    renderFilteredAccountList(nextAccounts);
+                    renderFilteredAccountList(nextAccounts, append);
+                } else if (append) {
+                    showAccountAppendError();
                 } else {
                     container.innerHTML = renderEmptyStateMarkup('⚠️', data.error || '加载失败', {
                         onAction: `loadAccountsByGroup(${Number(groupId)}, true)`,
@@ -1388,8 +1408,9 @@
                     });
                 }
             } catch (error) {
+                if (requestId !== accountListRequestSeq) return;
                 if (append) {
-                    showToast('加载更多账号失败', 'error');
+                    showAccountAppendError();
                 } else {
                     container.innerHTML = renderEmptyStateMarkup('⚠️', '加载失败', {
                         onAction: `loadAccountsByGroup(${Number(groupId)}, true)`,
@@ -1513,9 +1534,20 @@
         }
 
         // 渲染邮箱列表
-        function renderAccountList(accounts) {
+        function renderAccountList(accounts, append = false) {
             cancelAccountDrag();
             const container = document.getElementById('accountList');
+            const previous = accountListView.rows;
+            const footer = append && document.getElementById('accountPaginationFooter');
+            // 客户端筛选与排序可能改变分页边界，只有旧行顺序未变时才复用。
+            const reuse = footer && previous.every((row, i) => accounts[i] === row);
+            accountListView.rows = accounts;
+            if (!reuse && accountListView.selectedIds.size) {
+                const visible = new Set(accounts.map(row => String(row.id)));
+                accountListView.selectedIds.forEach(id => {
+                    if (!visible.has(id)) accountListView.selectedIds.delete(id);
+                });
+            }
             const isSearchMode = !!(document.getElementById('globalSearch')?.value || '').trim();
             const hasTagFilters = hasAccountServerSideFilters();
             const showSearchGroupInfo = (isSearchMode || hasTagFilters) && getAccountSearchScope() === 'all';
@@ -1535,15 +1567,13 @@
                 return;
             }
 
-            const checkedAccountIds = new Set(
-                Array.from(container.querySelectorAll('.account-select-checkbox:checked'))
-                    .map(checkbox => String(checkbox.value))
-            );
-            container.innerHTML = accounts.map(acc => `
+            const rows = reuse ? accounts.slice(previous.length) : accounts;
+            const markup = rows.map(acc => `
                 <div class="account-item ${currentSortBy === 'manual' ? 'account-manual-sort' : ''} ${currentAccount === acc.email ? 'active' : ''} ${acc.status === 'inactive' ? 'inactive' : ''}"
                      data-account-id="${acc.id}"
                      onclick="handleAccountItemClick(event, '${escapeJs(acc.email)}', false, ${Number(acc.id) || 0})">
-                    <input type="checkbox" class="account-select-checkbox" value="${acc.id}" 
+                    <input type="checkbox" class="account-select-checkbox" value="${acc.id}"
+                           ${accountListView.selectedIds.has(String(acc.id)) ? 'checked' : ''}
                            data-account-email="${escapeHtml(acc.email)}"
                            data-account-type="${escapeHtml(acc.account_type || 'outlook')}"
                            data-refreshable="${acc.account_type !== 'imap' ? 'true' : 'false'}"
@@ -1589,11 +1619,8 @@
                     </div>
                 </div>
             `).join('') + renderAccountPaginationFooter(accounts.length);
-            if (checkedAccountIds.size) {
-                container.querySelectorAll('.account-select-checkbox').forEach(checkbox => {
-                    checkbox.checked = checkedAccountIds.has(String(checkbox.value));
-                });
-            }
+            if (reuse) footer.outerHTML = markup;
+            else container.innerHTML = markup;
             updateBatchActionBar();
             maybeLoadMoreAccounts();
         }
@@ -1988,10 +2015,10 @@
             refreshVisibleAccountList(true);
         }
 
-        function renderFilteredAccountList(accounts) {
-            currentAccountListSource = Array.isArray(accounts) ? [...accounts] : [];
+        function renderFilteredAccountList(accounts, append = false) {
+            currentAccountListSource = Array.isArray(accounts) ? accounts : [];
             const filteredAccounts = applyFiltersAndSort(currentAccountListSource);
-            renderAccountList(filteredAccounts);
+            renderAccountList(filteredAccounts, append);
 
             const searchQuery = (document.getElementById('globalSearch')?.value || '').trim();
             if (searchQuery) {
@@ -2239,23 +2266,16 @@
 
         // 全局搜索函数
         async function searchAccounts(query, forceRefresh = false, append = false) {
+            const requestId = ++accountListRequestSeq;
             const container = document.getElementById('accountList');
             if (!append) {
+                resetAccountListSource(!!isTempEmailGroup);
                 saveAccountSearchQueryPreference(query);
             }
 
             if (!query.trim()) {
                 const currentGroup = groups.find(group => group.id === currentGroupId);
                 updateCurrentGroupHeader(currentGroup);
-                currentAccountListSource = [];
-                accountPaginationState = {
-                    mode: '',
-                    key: '',
-                    total: 0,
-                    loaded: 0,
-                    hasMore: false,
-                    loading: false
-                };
                 if (isTempEmailGroup) {
                     loadTempEmails();
                 } else {
@@ -2297,7 +2317,6 @@
             if (getAccountSearchScope() === 'group' && currentGroupId) {
                 params.set('group_id', String(currentGroupId));
             }
-            const requestId = ++accountListRequestSeq;
 
             try {
                 const response = await fetch(`/api/accounts/search?${params.toString()}`);
@@ -2310,16 +2329,19 @@
                     const nextAccounts = append
                         ? currentAccountListSource.concat(data.accounts || [])
                         : (data.accounts || []);
-                    updateAccountPaginationState('search', `${getAccountSearchScopeKey()}:${query}`, data, nextAccounts.length);
-                    renderFilteredAccountList(nextAccounts);
+                    updateAccountPaginationState('search', `${getAccountSearchScopeKey()}:${query.trim()}`, data, nextAccounts.length);
+                    renderFilteredAccountList(nextAccounts, append);
+                } else if (append) {
+                    showAccountAppendError();
                 } else {
                     const message = data.error || '搜索失败';
                     container.innerHTML = `<div class="empty-state"><div class="empty-state-text">${escapeHtml(message)}</div></div>`;
                 }
             } catch (error) {
+                if (requestId !== accountListRequestSeq) return;
                 console.error('搜索失败:', error);
                 if (append) {
-                    showToast('加载更多搜索结果失败', 'error');
+                    showAccountAppendError();
                 } else {
                     container.innerHTML = '<div class="empty-state"><div class="empty-state-text">搜索失败，请重试</div></div>';
                 }
